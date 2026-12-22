@@ -53,3 +53,5 @@ See [STATUS.md](STATUS.md). The baseline demo backend is prototype-style and is 
 - Source: `web-admin/` (Vite + React + TypeScript)
 - Live URL: https://gatherlens-admin.vercel.app
 - Only the admin enters `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Generated QR codes encode `gatherlens://join?invite=<token>&url=<supabaseUrl>&anon=<supabaseAnonKey>` so guests only scan the QR.
+
+Updates on 22nd DEC
