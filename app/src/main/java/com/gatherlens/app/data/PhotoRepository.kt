@@ -1,0 +1,166 @@
+package com.gatherlens.app.data
+
+import android.content.Context
+import com.gatherlens.app.data.local.EventDao
+import com.gatherlens.app.data.local.LocalVault
+import com.gatherlens.app.data.local.MemberDao
+import com.gatherlens.app.data.local.PhotoDao
+import com.gatherlens.app.data.local.PhotoEntity
+import com.gatherlens.app.data.local.PhotoStatus
+import com.gatherlens.app.data.local.UploadJobDao
+import com.gatherlens.app.data.remote.PhotoDto
+import com.gatherlens.app.data.remote.SupabaseBackend
+import com.gatherlens.app.util.parseIsoMillis
+import kotlinx.coroutines.flow.Flow
+import java.io.File
+
+class PhotoRepository(
+    context: Context,
+    private val eventDao: EventDao,
+    private val memberDao: MemberDao,
+    private val photoDao: PhotoDao,
+    private val jobDao: UploadJobDao,
+    private val vault: LocalVault,
+    private val backendProvider: suspend () -> SupabaseBackend?
+) {
+    private val appContext = context.applicationContext
+    private val thumbCacheDir = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
+    private val viewCacheDir = File(appContext.cacheDir, "view").apply { mkdirs() }
+
+    fun observeGallery(eventId: String): Flow<List<PhotoEntity>> = photoDao.observeGallery(eventId)
+    fun observeAll(eventId: String): Flow<List<PhotoEntity>> = photoDao.observeAll(eventId)
+    fun observeModerated(eventId: String): Flow<List<PhotoEntity>> = photoDao.observeModerated(eventId)
+    fun observeMineRecent(eventId: String, limit: Int = 12): Flow<List<PhotoEntity>> =
+        photoDao.observeMineRecent(eventId, limit)
+
+    /**
+     * Pulls confirmed/hidden/removed photos from the server and merges them into Room.
+     * Local queued shots that are not on the server yet are never touched.
+     */
+    suspend fun refresh(eventId: String): Result<Unit> = runCatching {
+        val backend = backendProvider() ?: return@runCatching
+        val event = eventDao.getById(eventId) ?: return@runCatching
+        val remote = backend.fetchPhotos(eventId)
+        val members = memberDao.getByEvent(eventId).associateBy { it.id }
+        val existing = photoDao.getAllByEventOnce(eventId).associateBy { it.id }
+
+        val toUpsert = remote.map { dto ->
+            val ex = existing[dto.id]
+            val mine = dto.memberId == event.myMemberId
+            val status = mapRemoteStatus(dto.status)
+            if (mine && ex != null && PhotoStatus.isPending(ex.status) && status == PhotoStatus.CONFIRMED) {
+                // The upload finished on the server (for example just before the app was killed).
+                ex.localFullPath?.let { vault.delete(it) }
+                vault.delete(vault.newThumbPath(dto.id))
+                jobDao.delete(dto.id)
+            }
+            val thumbPath = when {
+                ex?.localThumbPath != null && File(ex.localThumbPath).exists() -> ex.localThumbPath
+                mine -> File(thumbCacheDir, "${dto.id}.jpg").takeIf { it.exists() }?.absolutePath
+                else -> null
+            }
+            dto.toEntity(
+                contributor = members[dto.memberId]?.displayName ?: ex?.contributorName ?: "Guest",
+                isMine = mine,
+                localThumbPath = thumbPath
+            )
+        }
+        if (toUpsert.isNotEmpty()) photoDao.upsertAll(toUpsert)
+    }
+
+    private fun mapRemoteStatus(status: String): String = when (status.lowercase()) {
+        "hidden" -> PhotoStatus.HIDDEN
+        "removed" -> PhotoStatus.REMOVED
+        else -> PhotoStatus.CONFIRMED
+    }
+
+    private fun PhotoDto.toEntity(contributor: String, isMine: Boolean, localThumbPath: String?): PhotoEntity =
+        PhotoEntity(
+            id = id,
+            eventId = eventId,
+            memberId = memberId,
+            contributorName = contributor,
+            storagePath = storagePath,
+            thumbPath = thumbPath,
+            bytes = bytes,
+            width = width,
+            height = height,
+            sha256 = sha256,
+            pHash = phash.orEmpty(),
+            capturedAt = parseIsoMillis(capturedAt) ?: System.currentTimeMillis(),
+            uploadedAt = parseIsoMillis(uploadedAt),
+            status = mapRemoteStatus(status),
+            momentId = momentId,
+            tags = tags.joinToString(","),
+            isMine = isMine,
+            localFullPath = null,
+            localThumbPath = localThumbPath,
+            lastError = null
+        )
+
+    suspend fun signedUrlFor(objectPath: String, expiresInSeconds: Int = 3600): String? {
+        val backend = backendProvider() ?: return null
+        return runCatching { backend.createSignedDownloadUrl(objectPath, expiresInSeconds) }.getOrNull()
+    }
+
+    /**
+     * Returns a Coil-loadable model for the full-size photo:
+     * decrypted local file while pending, short-lived signed URL once in the cloud.
+     */
+    suspend fun resolveDisplayModel(photo: PhotoEntity): Any? {
+        val localFull = photo.localFullPath
+        if (!localFull.isNullOrBlank()) {
+            val decrypted = runCatching {
+                vault.decryptToFile(localFull, File(viewCacheDir, "${photo.id}.jpg"))
+            }.getOrNull()
+            if (decrypted != null) return decrypted
+        }
+        val path = photo.storagePath.ifBlank { photo.thumbPath }
+        return signedUrlFor(path)
+    }
+
+    suspend fun localThumbFile(photo: PhotoEntity): File? {
+        val path = photo.localThumbPath ?: return null
+        val file = File(path)
+        return file.takeIf { it.exists() && it.length() > 0 }
+    }
+
+    suspend fun moderate(actorMemberId: String, photoId: String, action: String): Result<PhotoDto> = runCatching {
+        val backend = backendProvider() ?: throw IllegalStateException("Backend not configured.")
+        val dto = backend.moderatePhoto(actorMemberId, photoId, action)
+        val newStatus = mapRemoteStatus(dto.status)
+        photoDao.updateStatus(photoId, newStatus)
+        dto
+    }
+
+    suspend fun reportLocalPending(eventId: String, memberId: String, pending: Int) {
+        runCatching {
+            memberDao.updatePending(memberId, pending)
+            backendProvider()?.syncPending(memberId, pending)
+        }
+    }
+
+    /**
+     * Downloads a photo following the event's download policy (originals / thumbnails / none).
+     * Host and co-hosts can always download originals.
+     */
+    suspend fun downloadToGallery(
+        photo: PhotoEntity,
+        actorRole: String,
+        downloadPolicy: String
+    ): Result<String> = runCatching {
+        val effective = if (actorRole == "host" || actorRole == "co-host") "originals" else downloadPolicy
+        if (effective == "none") {
+            throw IllegalStateException("The host has turned downloads off for this event.")
+        }
+        val bytes: ByteArray = if (effective == "originals" && !photo.localFullPath.isNullOrBlank()) {
+            vault.readEncrypted(photo.localFullPath)
+        } else {
+            val backend = backendProvider() ?: throw IllegalStateException("Backend not configured.")
+            val path = if (effective == "thumbnails") photo.thumbPath else photo.storagePath
+            backend.downloadBytes(path)
+        }
+        val name = "GatherLens_${photo.capturedAt}.jpg"
+        MediaExporter.save(appContext, bytes, name).getOrThrow()
+    }
+}

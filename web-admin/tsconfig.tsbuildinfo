@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/createeventmodal.tsx","./src/components/photogrid.tsx","./src/components/qrcard.tsx","./src/lib/supabase.ts"],"version":"5.7.3"}
