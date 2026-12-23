@@ -2,14 +2,16 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Database,
+  Grid,
+  History,
   LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
   Sliders,
   Users,
-  History,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AuditDto,
   BackendConfig,
@@ -23,6 +25,8 @@ import {
 import { QrCard } from './components/QrCard';
 import { CreateEventModal } from './components/CreateEventModal';
 import { PhotoGrid } from './components/PhotoGrid';
+import { ThemeProvider, useTheme } from './theme/ThemeContext';
+import { AmbientBackground } from './components/AmbientBackground';
 
 const STORAGE_KEY = 'gatherlens_admin_backend_v1';
 
@@ -40,7 +44,8 @@ function loadSavedConfig(): BackendConfig | null {
   return null;
 }
 
-export default function App() {
+function AppContent() {
+  const { theme } = useTheme();
   const [config, setConfig] = useState<BackendConfig | null>(() => loadSavedConfig());
   const [urlInput, setUrlInput] = useState(config?.url ?? '');
   const [keyInput, setKeyInput] = useState(config?.anonKey ?? '');
@@ -244,20 +249,31 @@ export default function App() {
 
   if (!config) {
     return (
-      <div className="app-shell" style={{ justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-        <form className="card" style={{ width: '100%', maxWidth: 480 }} onSubmit={handleConnect}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-            <span className="brand-dot" />
-            <span style={{ fontWeight: 700, fontSize: 18 }}>GatherLens Admin</span>
-            <span className="badge badge-amber">Admin Only</span>
+      <div className={`min-h-screen relative flex items-center justify-center p-6 ${theme.bg}`}>
+        <AmbientBackground />
+        <form
+          className="relative z-10 glass-strong w-full max-w-md p-8 rounded-3xl space-y-6 shadow-2xl"
+          onSubmit={handleConnect}
+        >
+          <div className="flex items-center gap-3">
+            <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${theme.accent} p-[1px] shadow-lg`}>
+              <div className="w-full h-full bg-[#090b12] rounded-[11px] flex items-center justify-center">
+                <Database className="w-6 h-6 text-white" />
+              </div>
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-white tracking-tight">GatherLens Admin</h1>
+              <span className="badge badge-amber mt-0.5">Admin Only</span>
+            </div>
           </div>
-          <p style={{ margin: '0 0 20px', fontSize: 13, color: 'var(--text-lo)', lineHeight: 1.5 }}>
+          <p className="text-sm text-zinc-400 leading-relaxed">
             Enter your Supabase Project URL and public anon/publishable key once. Guests only scan the event QR code — they never enter any URL or API key.
           </p>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="field">
-              <label htmlFor="sb-url">Supabase Project URL</label>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="sb-url" className="text-xs font-medium text-zinc-400 ml-1">
+                Supabase Project URL
+              </label>
               <input
                 id="sb-url"
                 className="input mono"
@@ -267,9 +283,10 @@ export default function App() {
                 autoFocus
               />
             </div>
-
-            <div className="field">
-              <label htmlFor="sb-key">Supabase Anon / Publishable Key</label>
+            <div className="space-y-1.5">
+              <label htmlFor="sb-key" className="text-xs font-medium text-zinc-400 ml-1">
+                Anon / Publishable Key
+              </label>
               <input
                 id="sb-key"
                 type="password"
@@ -279,32 +296,23 @@ export default function App() {
                 onChange={(e) => setKeyInput(e.target.value)}
               />
             </div>
-
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: 10,
-                background: 'var(--surface-2)',
-                border: '1px solid var(--outline)',
-                fontSize: 12,
-                color: 'var(--text-lo)',
-                lineHeight: 1.45,
-              }}
-            >
-              <strong style={{ color: 'var(--text-hi)' }}>Security note:</strong> Use only the public <span className="mono">anon</span> key, never the <span className="mono">service_role</span> key.
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-zinc-400 leading-relaxed">
+              <strong className="text-zinc-200">Security note:</strong> Use only the public{' '}
+              <span className="mono">anon</span> key, never the <span className="mono">service_role</span> key.
             </div>
-
-            {connectError && (
-              <div className="badge badge-danger" style={{ padding: '10px 12px', borderRadius: 10, justifyContent: 'flex-start' }}>
-                {connectError}
-              </div>
-            )}
-
-            <button type="submit" className="btn btn-primary" disabled={connecting} style={{ marginTop: 4 }}>
-              <Database size={15} />
-              {connecting ? 'Testing Connection…' : 'Connect Admin Console'}
-            </button>
           </div>
+          {connectError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
+              {connectError}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={connecting}
+            className={`w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg disabled:opacity-60`}
+          >
+            {connecting ? 'Testing Connection…' : 'Connect Admin Console'}
+          </button>
         </form>
       </div>
     );
@@ -314,73 +322,145 @@ export default function App() {
   const hiddenCount = photos.filter((p) => p.status === 'hidden').length;
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-dot" />
-          <span>GatherLens</span>
-          <span className="badge badge-amber">Admin</span>
-        </div>
+    <div className={`min-h-screen flex flex-col relative overflow-x-hidden ${theme.bg}`}>
+      <AmbientBackground />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="badge mono" title={config.url}>
-            {config.url.replace(/^https?:\/\//, '')}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              void loadEvents();
-              if (selectedEventId) void loadEventDetail(selectedEventId);
-            }}
-            disabled={loadingEvents || loadingDetail}
-          >
-            <RefreshCw size={14} />
-            Refresh
-          </button>
-          <button type="button" className="btn btn-sm" onClick={handleDisconnect}>
-            <LogOut size={14} />
-            Disconnect
-          </button>
+      <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3">
+        <div className="max-w-7xl mx-auto glass rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`w-9 h-9 rounded-xl bg-gradient-to-br ${theme.accent} p-[1px] shadow-lg shrink-0`}>
+              <div className="w-full h-full bg-[#090b12] rounded-[11px] flex items-center justify-center">
+                <Camera className="w-4 h-4 text-white" />
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-semibold tracking-tight text-base sm:text-lg text-white truncate">
+                GatherLens
+              </span>
+              <span className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${theme.badge}`}>
+                <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${theme.dot}`} />
+                Admin
+              </span>
+            </div>
+          </div>
+
+          <nav className="flex items-center bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setTab('gallery')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5 ${
+                tab === 'gallery'
+                  ? 'bg-white/[0.12] text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Grid className="w-3.5 h-3.5" />
+              Gallery
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('members')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5 ${
+                tab === 'members'
+                  ? 'bg-white/[0.12] text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              Members
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('audit')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all flex items-center gap-1.5 ${
+                tab === 'audit'
+                  ? 'bg-white/[0.12] text-white shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              Audit
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-1.5">
+            <span className="hidden lg:inline-flex badge mono max-w-[200px] truncate" title={config.url}>
+              {config.url.replace(/^https?:\/\//, '')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void loadEvents();
+                if (selectedEventId) void loadEventDetail(selectedEventId);
+              }}
+              disabled={loadingEvents || loadingDetail}
+              className="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-zinc-200 hover:bg-white/10 transition-all flex items-center gap-1.5 disabled:opacity-50"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingEvents || loadingDetail ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline">Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDisconnect}
+              className="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-white hover:bg-white/10 transition-all flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Disconnect</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="layout">
-        <aside style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ margin: 0, fontSize: 14, color: 'var(--text-lo)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-20 w-full flex-1 grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 items-start">
+        <aside className="flex flex-col gap-3">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
               Events ({events.length})
             </h2>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
-              <Plus size={14} />
-              New Event
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(true)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg flex items-center gap-1`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New
             </button>
           </div>
 
           {eventsError && (
-            <div className="badge badge-danger" style={{ padding: '10px 12px', borderRadius: 10, justifyContent: 'flex-start' }}>
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
               {eventsError}
             </div>
           )}
 
-          <div className="event-list">
+          <div className="flex flex-col gap-2">
+            {loadingEvents && events.length === 0 && (
+              <div className="glass rounded-2xl p-4 text-xs text-zinc-400">Loading events…</div>
+            )}
             {events.length === 0 && !loadingEvents && (
-              <div className="card" style={{ fontSize: 13, color: 'var(--text-lo)' }}>
-                No events yet. Click <strong>New Event</strong> to create one and generate a QR code.
+              <div className="glass rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
+                No events yet. Click <strong className="text-white">New</strong> to create one and generate a QR code.
               </div>
             )}
             {events.map((ev) => (
               <button
                 key={ev.id}
                 type="button"
-                className={`event-item ${ev.id === selectedEventId ? 'active' : ''}`}
                 onClick={() => setSelectedEventId(ev.id)}
+                className={`w-full text-left p-3.5 rounded-2xl border transition-all flex flex-col gap-1 ${
+                  ev.id === selectedEventId
+                    ? `glass-strong border-white/25 ring-1 ${theme.ring}`
+                    : 'glass hover:bg-white/[0.07]'
+                }`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontWeight: 600, fontSize: 14 }}>{ev.name}</span>
-                  <span className={`badge ${ev.status === 'active' ? 'badge-live' : ''}`}>{ev.status}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sm text-white truncate">{ev.name}</span>
+                  <span className={`badge shrink-0 ${ev.status === 'active' ? 'badge-live' : ''}`}>
+                    {ev.status}
+                  </span>
                 </div>
-                <span style={{ fontSize: 12, color: 'var(--text-lo)' }}>
+                <span className="text-xs text-zinc-400 truncate">
                   Host: {ev.host_name || 'Admin'} • {ev.retention_days}d
                 </span>
               </button>
@@ -388,26 +468,20 @@ export default function App() {
           </div>
         </aside>
 
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          {!selectedEvent ? (
-            <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--text-lo)' }}>
-              {loadingEvents ? 'Loading events…' : 'Select or create an event to manage QR invites and photos.'}
-            </div>
-          ) : (
-            <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+        <section className="min-w-0">
+          {selectedEvent ? (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h1 style={{ margin: 0, fontSize: 26, letterSpacing: '-0.02em' }}>{selectedEvent.name}</h1>
-                  <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-lo)' }}>
+                  <h1 className="text-3xl font-bold text-white tracking-tight">{selectedEvent.name}</h1>
+                  <p className="text-zinc-400 text-sm mt-1">
                     {confirmedCount} live photos • {hiddenCount} hidden • {members.length} members
                   </p>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <span className="badge badge-live">
-                    <ShieldCheck size={13} />
-                    {selectedEvent.status}
-                  </span>
-                </div>
+                <span className="badge badge-live self-start sm:self-auto">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {selectedEvent.status}
+                </span>
               </div>
 
               <QrCard
@@ -417,191 +491,238 @@ export default function App() {
                 supabaseAnonKey={config.anonKey}
               />
 
-              <div className="card" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Sliders size={16} color="var(--amber)" />
-                  <strong style={{ fontSize: 14 }}>Event Policy</strong>
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-                  <select
-                    className="input"
-                    style={{ width: 'auto', padding: '7px 10px', fontSize: 13 }}
-                    disabled={savingPolicy || !actorId}
-                    value={selectedEvent.retention_days}
-                    onChange={(e) =>
-                      void handleUpdatePolicy(
-                        Number(e.target.value) as 30 | 90 | 365,
-                        selectedEvent.download_policy,
-                        selectedEvent.ai_opt_in
-                      )
-                    }
-                  >
-                    <option value={30}>30 days retention</option>
-                    <option value={90}>90 days retention</option>
-                    <option value={365}>365 days retention</option>
-                  </select>
-
-                  <select
-                    className="input"
-                    style={{ width: 'auto', padding: '7px 10px', fontSize: 13 }}
-                    disabled={savingPolicy || !actorId}
-                    value={selectedEvent.download_policy}
-                    onChange={(e) =>
-                      void handleUpdatePolicy(
-                        selectedEvent.retention_days as 30 | 90 | 365,
-                        e.target.value as 'originals' | 'thumbnails' | 'none',
-                        selectedEvent.ai_opt_in
-                      )
-                    }
-                  >
-                    <option value="originals">Downloads: Originals</option>
-                    <option value="thumbnails">Downloads: Thumbnails</option>
-                    <option value="none">Downloads: Disabled</option>
-                  </select>
-
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      disabled={savingPolicy || !actorId}
-                      checked={selectedEvent.ai_opt_in}
-                      onChange={(e) =>
-                        void handleUpdatePolicy(
-                          selectedEvent.retention_days as 30 | 90 | 365,
-                          selectedEvent.download_policy,
-                          e.target.checked
-                        )
-                      }
-                    />
-                    AI grouping
-                  </label>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${tab === 'gallery' ? 'btn-primary' : ''}`}
-                    onClick={() => setTab('gallery')}
-                  >
-                    <Camera size={14} />
-                    Gallery ({photos.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${tab === 'members' ? 'btn-primary' : ''}`}
-                    onClick={() => setTab('members')}
-                  >
-                    <Users size={14} />
-                    Members ({members.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${tab === 'audit' ? 'btn-primary' : ''}`}
-                    onClick={() => setTab('audit')}
-                  >
-                    <History size={14} />
-                    Audit ({audit.length})
-                  </button>
-                </div>
-
-                {tab === 'gallery' && (
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {(['all', 'confirmed', 'hidden', 'removed'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        className={`btn btn-sm ${photoFilter === f ? 'btn-primary' : ''}`}
-                        onClick={() => setPhotoFilter(f)}
-                      >
-                        {f}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {tab === 'gallery' && (
-                <PhotoGrid
-                  photos={filteredPhotos}
-                  membersById={membersById}
-                  thumbUrls={thumbUrls}
-                  canModerate={Boolean(actorId)}
-                  busyPhotoId={busyPhotoId}
-                  onModerate={(id, action) => void handleModerate(id, action)}
-                />
-              )}
-
-              {tab === 'members' && (
-                <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid var(--outline)', color: 'var(--text-lo)', textAlign: 'left' }}>
-                        <th style={{ padding: '12px 16px' }}>Name</th>
-                        <th style={{ padding: '12px 16px' }}>Role</th>
-                        <th style={{ padding: '12px 16px' }}>Status</th>
-                        <th style={{ padding: '12px 16px' }}>Pending</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {members.map((m) => (
-                        <tr key={m.id} style={{ borderBottom: '1px solid var(--outline)' }}>
-                          <td style={{ padding: '12px 16px', fontWeight: 600 }}>{m.display_name}</td>
-                          <td style={{ padding: '12px 16px' }}>
-                            <span className={`badge ${m.role === 'host' ? 'badge-amber' : ''}`}>{m.role}</span>
-                          </td>
-                          <td style={{ padding: '12px 16px' }}>{m.status}</td>
-                          <td style={{ padding: '12px 16px', color: 'var(--text-lo)' }}>{m.pending_count}</td>
-                        </tr>
-                      ))}
-                      {members.length === 0 && (
-                        <tr>
-                          <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--text-lo)' }}>
-                            No members joined yet. Share the QR code above.
-                          </td>
-                        </tr>
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+                <div className="xl:col-span-2 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-zinc-200">
+                      {tab === 'gallery' && (
+                        <>
+                          <Grid className="w-4 h-4 text-zinc-400" />
+                          <span>Gallery ({photos.length})</span>
+                        </>
                       )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      {tab === 'members' && (
+                        <>
+                          <Users className="w-4 h-4 text-zinc-400" />
+                          <span>Members ({members.length})</span>
+                        </>
+                      )}
+                      {tab === 'audit' && (
+                        <>
+                          <History className="w-4 h-4 text-zinc-400" />
+                          <span>Audit ({audit.length})</span>
+                        </>
+                      )}
+                    </div>
 
-              {tab === 'audit' && (
-                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {audit.length === 0 && (
-                    <span style={{ fontSize: 13, color: 'var(--text-lo)' }}>No audit entries yet.</span>
-                  )}
-                  {audit.map((a) => (
-                    <div
-                      key={a.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        fontSize: 13,
-                        paddingBottom: 8,
-                        borderBottom: '1px solid var(--outline)',
-                      }}
-                    >
-                      <div>
-                        <span className="mono" style={{ color: 'var(--amber)' }}>
-                          {a.action}
-                        </span>
-                        {a.target_id && (
-                          <span className="mono" style={{ color: 'var(--text-lo)', marginLeft: 8, fontSize: 12 }}>
-                            {a.target_id.slice(0, 8)}…
-                          </span>
+                    {tab === 'gallery' && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {(['all', 'confirmed', 'hidden', 'removed'] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            className={`btn btn-sm capitalize ${photoFilter === f ? 'btn-primary' : ''}`}
+                            onClick={() => setPhotoFilter(f)}
+                          >
+                            {f}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="glass rounded-3xl p-5 min-h-[360px]">
+                    {tab === 'gallery' && (
+                      <PhotoGrid
+                        photos={filteredPhotos}
+                        membersById={membersById}
+                        thumbUrls={thumbUrls}
+                        canModerate={Boolean(actorId)}
+                        busyPhotoId={busyPhotoId}
+                        onModerate={(id, action) => void handleModerate(id, action)}
+                      />
+                    )}
+
+                    {tab === 'members' && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left">
+                          <thead>
+                            <tr className="text-zinc-400 text-xs uppercase tracking-wider border-b border-white/[0.06]">
+                              <th className="pb-3 pl-2">Name</th>
+                              <th className="pb-3">Role</th>
+                              <th className="pb-3">Status</th>
+                              <th className="pb-3 text-right pr-2">Pending</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/[0.06]">
+                            {members.map((m) => (
+                              <tr key={m.id} className="text-sm text-zinc-200">
+                                <td className="py-3 pl-2 font-medium">{m.display_name}</td>
+                                <td className="py-3">
+                                  <span className={`badge ${m.role === 'host' ? 'badge-amber' : ''}`}>
+                                    {m.role}
+                                  </span>
+                                </td>
+                                <td className="py-3 text-zinc-400">{m.status}</td>
+                                <td className="py-3 text-right pr-2">{m.pending_count}</td>
+                              </tr>
+                            ))}
+                            {members.length === 0 && (
+                              <tr>
+                                <td colSpan={4} className="py-12 text-center text-zinc-500 text-sm">
+                                  No members joined yet. Share the QR code above.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {tab === 'audit' && (
+                      <div className="space-y-3">
+                        {audit.map((a) => (
+                          <div
+                            key={a.id}
+                            className="flex items-center justify-between py-2.5 border-b border-white/[0.06] last:border-0"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="text-xs font-mono text-amber-400 uppercase">{a.action}</span>
+                              <span className="text-sm font-mono text-zinc-400">
+                                {a.target_id ? `${a.target_id.slice(0, 8)}…` : 'System'}
+                              </span>
+                            </div>
+                            <span className="text-xs text-zinc-500">
+                              {a.at ? new Date(a.at).toLocaleString() : ''}
+                            </span>
+                          </div>
+                        ))}
+                        {audit.length === 0 && (
+                          <div className="py-12 text-center text-zinc-500 text-sm">No audit entries yet.</div>
                         )}
                       </div>
-                      <span style={{ fontSize: 12, color: 'var(--text-lo)' }}>
-                        {a.at ? new Date(a.at).toLocaleString() : ''}
-                      </span>
-                    </div>
-                  ))}
+                    )}
+                  </div>
                 </div>
+
+                <div className="space-y-4">
+                  <div className="glass rounded-3xl p-6 space-y-5">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Sliders className="w-4 h-4 text-zinc-400" />
+                      Event Policy
+                    </h3>
+
+                    <div className="space-y-4">
+                      <div className="space-y-1.5">
+                        <label htmlFor="policy-retention" className="text-xs text-zinc-400">
+                          Retention Period
+                        </label>
+                        <select
+                          id="policy-retention"
+                          className="input"
+                          disabled={savingPolicy || !actorId}
+                          value={selectedEvent.retention_days}
+                          onChange={(e) =>
+                            void handleUpdatePolicy(
+                              Number(e.target.value) as 30 | 90 | 365,
+                              selectedEvent.download_policy,
+                              selectedEvent.ai_opt_in
+                            )
+                          }
+                        >
+                          <option value={30} className="bg-zinc-900">30 days</option>
+                          <option value={90} className="bg-zinc-900">90 days</option>
+                          <option value={365} className="bg-zinc-900">365 days</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label htmlFor="policy-download" className="text-xs text-zinc-400">
+                          Download Permission
+                        </label>
+                        <select
+                          id="policy-download"
+                          className="input"
+                          disabled={savingPolicy || !actorId}
+                          value={selectedEvent.download_policy}
+                          onChange={(e) =>
+                            void handleUpdatePolicy(
+                              selectedEvent.retention_days as 30 | 90 | 365,
+                              e.target.value as 'originals' | 'thumbnails' | 'none',
+                              selectedEvent.ai_opt_in
+                            )
+                          }
+                        >
+                          <option value="originals" className="bg-zinc-900">Originals</option>
+                          <option value="thumbnails" className="bg-zinc-900">Thumbnails</option>
+                          <option value="none" className="bg-zinc-900">Disabled</option>
+                        </select>
+                      </div>
+
+                      <label className="flex items-center gap-3 cursor-pointer group pt-1">
+                        <div className="relative">
+                          <input
+                            type="checkbox"
+                            className="sr-only peer"
+                            disabled={savingPolicy || !actorId}
+                            checked={selectedEvent.ai_opt_in}
+                            onChange={(e) =>
+                              void handleUpdatePolicy(
+                                selectedEvent.retention_days as 30 | 90 | 365,
+                                selectedEvent.download_policy,
+                                e.target.checked
+                              )
+                            }
+                          />
+                          <div className="w-10 h-5 bg-white/10 rounded-full peer peer-checked:bg-indigo-500 transition-all" />
+                          <div className="absolute left-1 top-1 w-3 h-3 bg-white rounded-full peer-checked:translate-x-5 transition-all" />
+                        </div>
+                        <span className="text-sm text-zinc-300 group-hover:text-white transition-colors">
+                          AI Grouping
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="glass rounded-3xl p-5 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-400">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-zinc-400 font-medium">Event Status</p>
+                        <p className="text-sm font-bold text-white capitalize">{selectedEvent.status}</p>
+                      </div>
+                    </div>
+                    <span className="badge">SECURE</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="glass rounded-3xl flex flex-col items-center justify-center py-20 px-6 text-center">
+              <div className="w-20 h-20 rounded-3xl bg-white/5 flex items-center justify-center mb-6">
+                <Camera className="w-10 h-10 text-zinc-500" />
+              </div>
+              <h2 className="text-2xl font-bold text-white mb-2">
+                {loadingEvents ? 'Loading events…' : 'No Event Selected'}
+              </h2>
+              <p className="text-zinc-400 max-w-sm text-sm mb-6">
+                {loadingEvents
+                  ? 'Fetching your events from Supabase.'
+                  : 'Select an existing event from the sidebar or create a new one to manage QR invites and photos.'}
+              </p>
+              {!loadingEvents && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(true)}
+                  className={`px-4 py-2.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg flex items-center gap-2`}
+                >
+                  <Plus className="w-4 h-4" />
+                  Create Event
+                </button>
               )}
-            </>
+            </div>
           )}
         </section>
       </main>
@@ -610,26 +731,30 @@ export default function App() {
         <CreateEventModal onClose={() => setShowCreateModal(false)} onCreate={handleCreateEvent} />
       )}
 
-      {toast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 24,
-            right: 24,
-            zIndex: 70,
-            padding: '10px 16px',
-            borderRadius: 12,
-            background: 'var(--surface-3)',
-            border: '1px solid var(--amber)',
-            color: 'var(--text-hi)',
-            fontSize: 13,
-            fontWeight: 600,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-          }}
-        >
-          {toast}
-        </div>
-      )}
+      <div className="fixed bottom-6 right-6 z-50 pointer-events-none">
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key="toast"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="glass-strong px-5 py-3 rounded-2xl shadow-2xl border border-white/10 flex items-center gap-3"
+            >
+              <div className={`w-2 h-2 rounded-full animate-pulse ${theme.dot}`} />
+              <span className="text-sm font-medium text-white">{toast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
   );
 }

@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/components/createeventmodal.tsx","./src/components/photogrid.tsx","./src/components/qrcard.tsx","./src/lib/supabase.ts"],"version":"5.7.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/ambientbackground.tsx","./src/components/createeventmodal.tsx","./src/components/photogrid.tsx","./src/components/qrcard.tsx","./src/lib/supabase.ts","./src/theme/themecontext.tsx"],"version":"5.7.3"}
