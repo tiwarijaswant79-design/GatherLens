@@ -117,16 +117,28 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
     private val _selectedMoment = MutableStateFlow<String?>(null)
     val selectedMoment: StateFlow<String?> = _selectedMoment.asStateFlow()
 
+    // NEW: Sorting option - latest, oldest, by-member
+    private val _sortOption = MutableStateFlow<String?>("latest")
+    val sortOption: StateFlow<String?> = _sortOption.asStateFlow()
+
     val contributors: StateFlow<List<String>> = gallery
         .map { list -> list.map { it.contributorName }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val filtered: StateFlow<List<PhotoEntity>> =
-        combine(gallery, _selectedContributor, _selectedMoment) { list, contributor, moment ->
-            list.filter { photo ->
+        combine(gallery, _selectedContributor, _selectedMoment, sortOption) { list, contributor, moment, sort ->
+            var result = list.filter { photo ->
                 (contributor == null || photo.contributorName == contributor) &&
                     (moment == null || (photo.momentId ?: NO_MOMENT) == moment)
             }
+            // Apply sorting
+            when (sort) {
+                "latest" -> result.sortedByDescending { photo.capturedAt }
+                "oldest" -> result.sortedBy { photo.capturedAt }
+                "by-member" -> result.sortedBy { photo.contributorName }
+                else -> result.sortedByDescending { photo.capturedAt }
+            }
+            result
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val thumbs = ThumbModelCache(container.photos)
@@ -258,6 +270,16 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                     RealtimeState.DISCONNECTED -> "Offline Â· polling 4s" to TextLo
                 }
                 Pill(text = label, color = color)
+                // NEW: Sorting options
+                val (sortLabel, sortBy) = when (vm.sortOption) {
+                    "latest" -> "Latest" to "latest"
+                    "oldest" -> "Oldest" to "oldest"
+                    "by-member" -> "By member" to "by-member"
+                    else -> "Latest" to "latest"
+                }
+                ChoiceChip(text = sortLabel, selected = vm.sortOption == "latest", onClick = { vm.sortOption = "latest" })
+                ChoiceChip(text = "Oldest", selected = vm.sortOption == "oldest", onClick = { vm.sortOption = "oldest" })
+                ChoiceChip(text = "By member", selected = vm.sortOption == "by-member", onClick = { vm.sortOption = "by-member" })
                 if (selectedContributor != null || selectedMoment != null) {
                     Text(
                         "Filtered",

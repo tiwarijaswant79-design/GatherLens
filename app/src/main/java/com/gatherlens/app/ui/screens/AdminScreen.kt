@@ -105,6 +105,18 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
         .map { ev -> ev?.let { decodeMoments(container.json, it.momentsJson) } ?: emptyList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    // NEW: Pending member display names awaiting host approval
+    private val _pendingMembers = MutableStateFlow<List<MemberEntity>>(emptyList())
+    val pendingMembers: StateFlow<List<MemberEntity>> = _pendingMembers.asStateFlow()
+
+    // NEW: Upload approval queue - photos waiting for host confirmation
+    private val _uploadQueue = MutableStateFlow<List<PhotoEntity>>(emptyList())
+    val uploadQueue: StateFlow<List<PhotoEntity>> = _uploadQueue.asStateFlow()
+
+    // NEW: Event management
+    private val _event = MutableStateFlow<EventEntity?>(null)
+    val event: StateFlow<EventEntity?> = _event.asStateFlow()
+
     private val _audit = MutableStateFlow<List<AuditDto>>(emptyList())
     val audit: StateFlow<List<AuditDto>> = _audit
 
@@ -119,6 +131,12 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
     init {
         viewModelScope.launch {
             container.photos.observeAll(eventId).collect { thumbs.sync(it) }
+            // Observe pending members from the backend
+            container.events.observePendingMembers(eventId).collect { _pendingMembers.value = it }
+            // Observe upload approval queue
+            container.photos.observeUploadQueue(eventId).collect { _uploadQueue.value = it }
+            // Observe event details
+            container.events.observeEvent(eventId).collect { _event.value = it }
         }
         refresh(silent = true)
     }
@@ -174,6 +192,108 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
         viewModelScope.launch {
             container.uploads.retryAll(eventId)
             _messages.tryEmit("Retrying pending uploads on this phoneâ€¦")
+        }
+    }
+
+    // NEW: Create a new event
+    fun createEvent(name: String, hostName: String?, startAt: String?, endAt: String?, retentionDays: Int, downloadPolicy: String, aiOptIn: Boolean) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "create-event"
+            container.events.createEvent(ev.myMemberId, name, hostName ?: "Admin", startAt, endAt, retentionDays, downloadPolicy, aiOptIn)
+                .onSuccess { newEvent =>
+                    _event.value = newEvent
+                    _messages.tryEmit("Event '${newEvent.name}' created successfully")
+                }
+                .onFailure { err =>
+                    _messages.tryEmit(it.message ?: "Failed to create event: ${err.message}")
+                }
+            working = null
+        }
+    }
+
+    // NEW: Update an existing event
+    fun updateEvent(name: String?, hostName: String?, startAt: String?, endAt: String?, retentionDays: Int, downloadPolicy: String, aiOptIn: Boolean) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "update-event"
+            container.events.updateEvent(ev.myMemberId, eventId, name ?: ev.name, hostName ?: ev.hostName, startAt ?: ev.startAt, endAt ?: ev.endAt, retentionDays, downloadPolicy, aiOptIn)
+                .onSuccess { updatedEvent =>
+                    _event.value = updatedEvent
+                    _messages.tryEmit("Event '${updatedEvent.name}' updated successfully")
+                }
+                .onFailure { err =>
+                    _messages.tryEmit(it.message ?: "Failed to update event: ${err.message}")
+                }
+            working = null
+        }
+    }
+
+    // NEW: Delete an event
+    fun deleteEvent() {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "delete-event"
+            container.events.deleteEvent(ev.myMemberId, eventId)
+                .onSuccess { _messages.tryEmit("Event '${ev.name}' deleted successfully") }
+                .onFailure { err =>
+                    _messages.tryEmit(it.message ?: "Failed to delete event: ${err.message}")
+                }
+            // Navigate back or reset state
+            _event.value = null
+            working = null
+        }
+    }
+
+    // NEW: Approve a member's display name
+    fun approveMemberDisplayName(memberId: String, displayName: String) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "approve-member:$memberId"
+            container.events.approveMemberDisplayName(ev.myMemberId, eventId, memberId, displayName)
+                .onSuccess { _messages.tryEmit("Display name '$displayName' approved for ${memberId.take(8)}…") }
+                .onFailure { _messages.tryEmit(it.message ?: "Failed to approve display name") }
+            loadAudit()
+            working = null
+        }
+    }
+
+    // NEW: Reject a member's display name (removes from members)
+    fun rejectMemberDisplayName(memberId: String) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "reject-member:$memberId"
+            container.events.rejectMemberDisplayName(ev.myMemberId, eventId, memberId)
+                .onSuccess { _messages.tryEmit("Display name rejected for ${memberId.take(8)}…") }
+                .onFailure { _messages.tryEmit(it.message ?: "Failed to reject display name") }
+            loadAudit()
+            working = null
+        }
+    }
+
+    // NEW: Approve a photo upload into the gallery
+    fun approveUpload(photoId: String) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "approve-upload:$photoId"
+            container.photos.approveUpload(ev.myMemberId, eventId, photoId)
+                .onSuccess { _messages.tryEmit("Photo approved and added to gallery") }
+                .onFailure { _messages.tryEmit(it.message ?: "Failed to approve upload") }
+            loadAudit()
+            working = null
+        }
+    }
+
+    // NEW: Reject a photo upload (removes from queue)
+    fun rejectUpload(photoId: String) {
+        val ev = event.value ?: return
+        viewModelScope.launch {
+            working = "reject-upload:$photoId"
+            container.photos.rejectUpload(ev.myMemberId, eventId, photoId)
+                .onSuccess { _messages.tryEmit("Photo rejected - not added to gallery") }
+                .onFailure { _messages.tryEmit(it.message ?: "Failed to reject upload") }
+            loadAudit()
+            working = null
         }
     }
 }
@@ -468,7 +588,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     )
                 }
 
-                // 5. Members
+                // 5. Members & pending display names
                 SectionTitle("Guests & pending queues")
                 GatherLensCard {
                     if (members.isEmpty()) {
@@ -493,12 +613,160 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                     Pill(text = "Caught up", color = LiveGreen)
                                 }
                             }
+                            // Show approval badge if display name is pending host approval
+                            if (member.pendingCount > 0 && member.role != "host") {
+                                Spacer(Modifier.width(4.dp))
+                                Badge(text = "Host approval needed", color = Amber, modifier = Modifier.padding(4.dp))
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Pending counts are reported by each guest's device as shots wait in its encrypted local queue.",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextLo
+                        )
+                    }
+                }
+
+                // NEW: Pending display names awaiting host approval
+                if (vm.pendingMembers.isNotEmpty()) {
+                    SectionTitle("Pending display names")
+                    GatherLensCard {
+                        vm.pendingMembers.forEachIndexed { index, member ->
+                            if (index > 0) Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                InitialsAvatar(name = member.displayName)
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(member.displayName, style = MaterialTheme.typography.titleSmall, color = TextHi)
+                                    Text(
+                                        "${member.role} · waiting host approval",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextLo
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.fillMaxWidth()) {
+                                    SecondaryButton(
+                                        text = "Approve",
+                                        onClick = { vm.approveMemberDisplayName(member.id, member.displayName) },
+                                        enabled = vm.working == null
+                                    )
+                                    SecondaryButton(
+                                        text = "Reject",
+                                        onClick = { vm.rejectMemberDisplayName(member.id) },
+                                        enabled = vm.working == null,
+                                        icon = Icons.Outlined.Close
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // NEW: Upload approval queue - photos waiting for host confirmation
+                if (vm.uploadQueue.isNotEmpty()) {
+                    SectionTitle("Upload approval queue")
+                    GatherLensCard {
+                        vm.uploadQueue.forEachIndexed { index, photo ->
+                            if (index > 0) Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Surface3)) {
+                                    AsyncImage(
+                                        model = vm.thumbs.model(photo.id) ?: photo.localThumbPath,
+                                        contentDescription = "Pending upload by ${photo.contributorName}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(photo.contributorName, style = MaterialTheme.typography.titleSmall, color = TextHi)
+                                    Text(
+                                        "${formatRelative(photo.capturedAt)} · ${formatBytes(photo.bytes)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextLo,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.fillMaxWidth()) {
+                                    SecondaryButton(
+                                        text = "Approve",
+                                        onClick = { vm.approveUpload(photo.id) },
+                                        enabled = vm.working == null
+                                    )
+                                    SecondaryButton(
+                                        text = "Reject",
+                                        onClick = { vm.rejectUpload(photo.id) },
+                                        enabled = vm.working == null,
+                                        icon = Icons.Outlined.Close
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // NEW: Event management section
+                if (vm.event.value != null) {
+                    SectionTitle("Event management")
+                    GatherLensCard {
+                        var eventName by remember(vm.event.value.id) { mutableStateOf(vm.event.value.name) }
+                        var hostDisplay by remember(vm.event.value.id) { mutableStateOf(vm.event.value.hostName ?: "Admin") }
+                        var retentionDays by remember(vm.event.value.id) { mutableStateOf(vm.event.value.retentionDays) }
+                        var downloadPolicy by remember(vm.event.value.id) { mutableStateOf(vm.event.value.downloadPolicy) }
+                        var aiOptIn by remember(vm.event.value.id) { mutableStateOf(vm.event.value.aiOptIn) }
+                        
+                        Spacer(Modifier.height(8.dp))
+                        TextField(
+                            value = eventName,
+                            onValueChange = { eventName = it },
+                            label = { Text("Event name", style = MaterialTheme.typography.bodySmall, color = TextHi) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        TextField(
+                            value = hostDisplay,
+                            onValueChange = { hostDisplay = it },
+                            label = { Text("Host display name", style = MaterialTheme.typography.bodySmall, color = TextHi) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(30 to "30 days", 90 to "90 days", 365 to "1 year").forEach { (days, label) ->
+                                ChoiceChip(text = label, selected = retentionDays == days, onClick = { retentionDays = days })
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("originals" to "Originals", "thumbnails" to "Thumbnails", "none" to "Off").forEach { (value, label) ->
+                                ChoiceChip(text = label, selected = downloadPolicy == value, onClick = { downloadPolicy = value })
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Column(Modifier.padding(4.dp)) {
+                            Text("Opt-in AI grouping", style = MaterialTheme.typography.titleSmall, color = TextHi)
+                            Switch(checked = aiOptIn, onCheckedChange = { aiOptIn = it })
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SecondaryButton(
+                            text = vm.working == null && !eventName.isEmpty() ? "Create Event" : vm.working,
+                            onClick = vm.working == null && !eventName.isEmpty() ? { vm.createEvent(eventName, hostDisplay, null, null, retentionDays, downloadPolicy, aiOptIn) } : {},
+                            enabled = vm.working == null && !eventName.isEmpty()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (vm.working != null) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Amber)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton(
+                            text = "Delete Event",
+                            onClick = { vm.deleteEvent() },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = Icons.Outlined.Delete,
+                            colors = SecondaryButtonColors(default = Danger, pressed = Danger)
                         )
                     }
                 }
