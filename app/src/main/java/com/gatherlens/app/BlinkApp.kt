@@ -43,7 +43,7 @@ class AppContainer(context: Context) {
         settings.backendConfig()?.let { SupabaseBackend(it, http, json) }
     }
 
-    val events = EventRepository(eventDao, memberDao, settings, json, backendProvider)
+    val events = EventRepository(eventDao, memberDao, photoDao, jobDao, settings, json, backendProvider)
     val photos = PhotoRepository(appContext, eventDao, memberDao, photoDao, jobDao, vault, backendProvider)
     val uploads = UploadEngine(
         appContext, eventDao, memberDao, photoDao, jobDao, settings, vault, processor, scheduler, backendProvider

@@ -117,28 +117,28 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
     private val _selectedMoment = MutableStateFlow<String?>(null)
     val selectedMoment: StateFlow<String?> = _selectedMoment.asStateFlow()
 
-    // NEW: Sorting option - latest, oldest, by-member
-    private val _sortOption = MutableStateFlow<String?>("latest")
-    val sortOption: StateFlow<String?> = _sortOption.asStateFlow()
+    // Sorting option: latest, oldest or by-member
+    private val _sortOption = MutableStateFlow(SORT_LATEST)
+    val sortOption: StateFlow<String> = _sortOption.asStateFlow()
 
     val contributors: StateFlow<List<String>> = gallery
         .map { list -> list.map { it.contributorName }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val filtered: StateFlow<List<PhotoEntity>> =
-        combine(gallery, _selectedContributor, _selectedMoment, sortOption) { list, contributor, moment, sort ->
-            var result = list.filter { photo ->
+        combine(gallery, _selectedContributor, _selectedMoment, _sortOption) { list, contributor, moment, sort ->
+            val result = list.filter { photo ->
                 (contributor == null || photo.contributorName == contributor) &&
                     (moment == null || (photo.momentId ?: NO_MOMENT) == moment)
             }
-            // Apply sorting
             when (sort) {
-                "latest" -> result.sortedByDescending { photo.capturedAt }
-                "oldest" -> result.sortedBy { photo.capturedAt }
-                "by-member" -> result.sortedBy { photo.contributorName }
-                else -> result.sortedByDescending { photo.capturedAt }
+                SORT_OLDEST -> result.sortedBy { it.capturedAt }
+                SORT_BY_MEMBER -> result.sortedWith(
+                    compareBy<PhotoEntity> { it.contributorName.lowercase() }
+                        .thenByDescending { it.capturedAt }
+                )
+                else -> result.sortedByDescending { it.capturedAt }
             }
-            result
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val thumbs = ThumbModelCache(container.photos)
@@ -196,6 +196,12 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
         _selectedMoment.value = if (_selectedMoment.value == id) null else id
     }
 
+    fun setSort(option: String) {
+        if (option == SORT_LATEST || option == SORT_OLDEST || option == SORT_BY_MEMBER) {
+            _sortOption.value = option
+        }
+    }
+
     suspend fun resolveFull(photo: PhotoEntity): Any? = container.photos.resolveDisplayModel(photo)
 
     fun download(photo: PhotoEntity) {
@@ -223,6 +229,9 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
 
     companion object {
         const val NO_MOMENT = "__none"
+        const val SORT_LATEST = "latest"
+        const val SORT_OLDEST = "oldest"
+        const val SORT_BY_MEMBER = "by-member"
     }
 }
 
@@ -235,6 +244,7 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val moments by vm.moments.collectAsStateWithLifecycle()
     val selectedContributor by vm.selectedContributor.collectAsStateWithLifecycle()
     val selectedMoment by vm.selectedMoment.collectAsStateWithLifecycle()
+    val sortOption by vm.sortOption.collectAsStateWithLifecycle()
     val liveState by vm.liveState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -251,7 +261,7 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             GatherLensTopBar(
                 title = event?.name ?: "Live gallery",
-                subtitle = "Live gallery Â· ${gallery.size} photo${if (gallery.size == 1) "" else "s"}",
+                subtitle = "Live gallery - ${gallery.size} photo${if (gallery.size == 1) "" else "s"}",
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = { vm.refresh() }) {
@@ -259,33 +269,45 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                     }
                 }
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            val (liveLabel, liveColor) = when (liveState) {
+                RealtimeState.CONNECTED -> "Live - Realtime" to LiveGreen
+                RealtimeState.CONNECTING -> "Connecting - polling 4s" to Teal
+                RealtimeState.DISCONNECTED -> "Offline - polling 4s" to TextLo
+            }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val (label, color) = when (liveState) {
-                    RealtimeState.CONNECTED -> "Live Â· Realtime" to LiveGreen
-                    RealtimeState.CONNECTING -> "Connecting Â· polling 4s" to Teal
-                    RealtimeState.DISCONNECTED -> "Offline Â· polling 4s" to TextLo
+                item(key = "live-state") {
+                    Pill(text = liveLabel, color = liveColor)
                 }
-                Pill(text = label, color = color)
-                // NEW: Sorting options
-                val (sortLabel, sortBy) = when (vm.sortOption) {
-                    "latest" -> "Latest" to "latest"
-                    "oldest" -> "Oldest" to "oldest"
-                    "by-member" -> "By member" to "by-member"
-                    else -> "Latest" to "latest"
-                }
-                ChoiceChip(text = sortLabel, selected = vm.sortOption == "latest", onClick = { vm.sortOption = "latest" })
-                ChoiceChip(text = "Oldest", selected = vm.sortOption == "oldest", onClick = { vm.sortOption = "oldest" })
-                ChoiceChip(text = "By member", selected = vm.sortOption == "by-member", onClick = { vm.sortOption = "by-member" })
-                if (selectedContributor != null || selectedMoment != null) {
-                    Text(
-                        "Filtered",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Amber
+                item(key = "sort-latest") {
+                    ChoiceChip(
+                        text = "Latest",
+                        selected = sortOption == GalleryViewModel.SORT_LATEST,
+                        onClick = { vm.setSort(GalleryViewModel.SORT_LATEST) }
                     )
+                }
+                item(key = "sort-oldest") {
+                    ChoiceChip(
+                        text = "Oldest",
+                        selected = sortOption == GalleryViewModel.SORT_OLDEST,
+                        onClick = { vm.setSort(GalleryViewModel.SORT_OLDEST) }
+                    )
+                }
+                item(key = "sort-member") {
+                    ChoiceChip(
+                        text = "By member",
+                        selected = sortOption == GalleryViewModel.SORT_BY_MEMBER,
+                        onClick = { vm.setSort(GalleryViewModel.SORT_BY_MEMBER) }
+                    )
+                }
+                if (selectedContributor != null || selectedMoment != null) {
+                    item(key = "filtered") {
+                        Pill(text = "Filtered", color = Amber)
+                    }
                 }
             }
 
@@ -331,7 +353,7 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             }
 
             if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (gallery.isEmpty()) {
                         EmptyState(
                             icon = Icons.Outlined.PhotoLibrary,
@@ -349,7 +371,7 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -498,7 +520,7 @@ private fun PhotoViewer(
                         Column(Modifier.weight(1f)) {
                             Text(photo.contributorName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${formatRelative(photo.capturedAt)} Â· ${formatBytes(photo.bytes)} Â· ${photo.width}Ã—${photo.height}",
+                                "${formatRelative(photo.capturedAt)} - ${formatBytes(photo.bytes)} - ${photo.width}x${photo.height}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextLo
                             )

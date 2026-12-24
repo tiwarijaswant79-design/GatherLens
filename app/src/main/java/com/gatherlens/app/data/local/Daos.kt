@@ -19,6 +19,9 @@ interface EventDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: EventEntity)
+
+    @Query("DELETE FROM events WHERE id = :id")
+    suspend fun deleteById(id: String)
 }
 
 @Dao
@@ -43,6 +46,9 @@ interface MemberDao {
 
     @Query("UPDATE members SET pendingCount = :pending WHERE id = :id")
     suspend fun updatePending(id: String, pending: Int)
+
+    @Query("DELETE FROM members WHERE eventId = :eventId")
+    suspend fun deleteByEvent(eventId: String)
 }
 
 @Dao
@@ -96,6 +102,9 @@ interface PhotoDao {
 
     @Query("UPDATE photos SET status = 'QUEUED', lastError = NULL WHERE eventId = :eventId AND status = 'NEEDS_ATTENTION'")
     suspend fun resetNeedsAttention(eventId: String)
+
+    @Query("DELETE FROM photos WHERE eventId = :eventId")
+    suspend fun deleteByEvent(eventId: String)
 }
 
 @Dao
@@ -123,6 +132,9 @@ interface UploadJobDao {
 
     @Query("DELETE FROM upload_jobs WHERE photoId = :photoId")
     suspend fun delete(photoId: String)
+
+    @Query("DELETE FROM upload_jobs WHERE eventId = :eventId")
+    suspend fun deleteByEvent(eventId: String)
 
     @Query("UPDATE upload_jobs SET attempts = 0, state = 'QUEUED', lastError = NULL WHERE eventId = :eventId")
     suspend fun resetForEvent(eventId: String)

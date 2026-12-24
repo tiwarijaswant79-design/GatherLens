@@ -1,5 +1,6 @@
 package com.gatherlens.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,6 +32,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,20 +62,20 @@ import com.gatherlens.app.data.local.UploadJobEntity
 import com.gatherlens.app.data.remote.AuditDto
 import com.gatherlens.app.data.remote.MomentDto
 import com.gatherlens.app.ui.ThumbModelCache
+import com.gatherlens.app.ui.components.ChoiceChip
 import com.gatherlens.app.ui.components.GatherLensCard
 import com.gatherlens.app.ui.components.GatherLensTopBar
-import com.gatherlens.app.ui.components.ChoiceChip
 import com.gatherlens.app.ui.components.InfoNote
 import com.gatherlens.app.ui.components.InitialsAvatar
 import com.gatherlens.app.ui.components.Pill
 import com.gatherlens.app.ui.components.SecondaryButton
 import com.gatherlens.app.ui.components.SectionTitle
 import com.gatherlens.app.ui.components.StatusBadge
-import com.gatherlens.app.ui.components.statusColor
 import com.gatherlens.app.ui.theme.Amber
 import com.gatherlens.app.ui.theme.Danger
 import com.gatherlens.app.ui.theme.Ink
 import com.gatherlens.app.ui.theme.LiveGreen
+import com.gatherlens.app.ui.theme.Surface1
 import com.gatherlens.app.ui.theme.Surface2
 import com.gatherlens.app.ui.theme.Surface3
 import com.gatherlens.app.ui.theme.Teal
@@ -105,18 +109,6 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
         .map { ev -> ev?.let { decodeMoments(container.json, it.momentsJson) } ?: emptyList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    // NEW: Pending member display names awaiting host approval
-    private val _pendingMembers = MutableStateFlow<List<MemberEntity>>(emptyList())
-    val pendingMembers: StateFlow<List<MemberEntity>> = _pendingMembers.asStateFlow()
-
-    // NEW: Upload approval queue - photos waiting for host confirmation
-    private val _uploadQueue = MutableStateFlow<List<PhotoEntity>>(emptyList())
-    val uploadQueue: StateFlow<List<PhotoEntity>> = _uploadQueue.asStateFlow()
-
-    // NEW: Event management
-    private val _event = MutableStateFlow<EventEntity?>(null)
-    val event: StateFlow<EventEntity?> = _event.asStateFlow()
-
     private val _audit = MutableStateFlow<List<AuditDto>>(emptyList())
     val audit: StateFlow<List<AuditDto>> = _audit
 
@@ -131,12 +123,6 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
     init {
         viewModelScope.launch {
             container.photos.observeAll(eventId).collect { thumbs.sync(it) }
-            // Observe pending members from the backend
-            container.events.observePendingMembers(eventId).collect { _pendingMembers.value = it }
-            // Observe upload approval queue
-            container.photos.observeUploadQueue(eventId).collect { _uploadQueue.value = it }
-            // Observe event details
-            container.events.observeEvent(eventId).collect { _event.value = it }
         }
         refresh(silent = true)
     }
@@ -191,109 +177,28 @@ class AdminViewModel(private val container: AppContainer, private val eventId: S
     fun retryPending() {
         viewModelScope.launch {
             container.uploads.retryAll(eventId)
-            _messages.tryEmit("Retrying pending uploads on this phoneâ€¦")
+            _messages.tryEmit("Retrying pending uploads on this phone...")
         }
     }
 
-    // NEW: Create a new event
-    fun createEvent(name: String, hostName: String?, startAt: String?, endAt: String?, retentionDays: Int, downloadPolicy: String, aiOptIn: Boolean) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "create-event"
-            container.events.createEvent(ev.myMemberId, name, hostName ?: "Admin", startAt, endAt, retentionDays, downloadPolicy, aiOptIn)
-                .onSuccess { newEvent =>
-                    _event.value = newEvent
-                    _messages.tryEmit("Event '${newEvent.name}' created successfully")
-                }
-                .onFailure { err =>
-                    _messages.tryEmit(it.message ?: "Failed to create event: ${err.message}")
-                }
-            working = null
-        }
-    }
-
-    // NEW: Update an existing event
-    fun updateEvent(name: String?, hostName: String?, startAt: String?, endAt: String?, retentionDays: Int, downloadPolicy: String, aiOptIn: Boolean) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "update-event"
-            container.events.updateEvent(ev.myMemberId, eventId, name ?: ev.name, hostName ?: ev.hostName, startAt ?: ev.startAt, endAt ?: ev.endAt, retentionDays, downloadPolicy, aiOptIn)
-                .onSuccess { updatedEvent =>
-                    _event.value = updatedEvent
-                    _messages.tryEmit("Event '${updatedEvent.name}' updated successfully")
-                }
-                .onFailure { err =>
-                    _messages.tryEmit(it.message ?: "Failed to update event: ${err.message}")
-                }
-            working = null
-        }
-    }
-
-    // NEW: Delete an event
-    fun deleteEvent() {
-        val ev = event.value ?: return
+    /**
+     * Removes the local copy of this event (event row, members, photos and
+     * queued upload jobs). Server data on other devices is not touched.
+     */
+    fun deleteLocalEvent(onDeleted: () -> Unit) {
+        if (working != null) return
         viewModelScope.launch {
             working = "delete-event"
-            container.events.deleteEvent(ev.myMemberId, eventId)
-                .onSuccess { _messages.tryEmit("Event '${ev.name}' deleted successfully") }
-                .onFailure { err =>
-                    _messages.tryEmit(it.message ?: "Failed to delete event: ${err.message}")
+            container.events.deleteLocalEvent(eventId)
+                .onSuccess {
+                    _messages.tryEmit("Event removed from this device")
+                    working = null
+                    onDeleted()
                 }
-            // Navigate back or reset state
-            _event.value = null
-            working = null
-        }
-    }
-
-    // NEW: Approve a member's display name
-    fun approveMemberDisplayName(memberId: String, displayName: String) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "approve-member:$memberId"
-            container.events.approveMemberDisplayName(ev.myMemberId, eventId, memberId, displayName)
-                .onSuccess { _messages.tryEmit("Display name '$displayName' approved for ${memberId.take(8)}…") }
-                .onFailure { _messages.tryEmit(it.message ?: "Failed to approve display name") }
-            loadAudit()
-            working = null
-        }
-    }
-
-    // NEW: Reject a member's display name (removes from members)
-    fun rejectMemberDisplayName(memberId: String) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "reject-member:$memberId"
-            container.events.rejectMemberDisplayName(ev.myMemberId, eventId, memberId)
-                .onSuccess { _messages.tryEmit("Display name rejected for ${memberId.take(8)}…") }
-                .onFailure { _messages.tryEmit(it.message ?: "Failed to reject display name") }
-            loadAudit()
-            working = null
-        }
-    }
-
-    // NEW: Approve a photo upload into the gallery
-    fun approveUpload(photoId: String) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "approve-upload:$photoId"
-            container.photos.approveUpload(ev.myMemberId, eventId, photoId)
-                .onSuccess { _messages.tryEmit("Photo approved and added to gallery") }
-                .onFailure { _messages.tryEmit(it.message ?: "Failed to approve upload") }
-            loadAudit()
-            working = null
-        }
-    }
-
-    // NEW: Reject a photo upload (removes from queue)
-    fun rejectUpload(photoId: String) {
-        val ev = event.value ?: return
-        viewModelScope.launch {
-            working = "reject-upload:$photoId"
-            container.photos.rejectUpload(ev.myMemberId, eventId, photoId)
-                .onSuccess { _messages.tryEmit("Photo rejected - not added to gallery") }
-                .onFailure { _messages.tryEmit(it.message ?: "Failed to reject upload") }
-            loadAudit()
-            working = null
+                .onFailure {
+                    _messages.tryEmit(it.message ?: "Failed to remove event")
+                    working = null
+                }
         }
     }
 }
@@ -341,6 +246,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
     val moments by vm.moments.collectAsStateWithLifecycle()
     val audit by vm.audit.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showDeleteDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
@@ -354,7 +260,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
         if (ev == null) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 GatherLensTopBar(title = "Host dashboard", onBack = onBack)
-                Text("Loading dashboardâ€¦", modifier = Modifier.padding(20.dp), color = TextLo)
+                Text("Loading dashboard...", modifier = Modifier.padding(20.dp), color = TextLo)
             }
             return@Scaffold
         }
@@ -396,49 +302,63 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     }
                 }
             )
-            Column(Modifier.padding(horizontal = 20.dp)) {
 
-                // 1. Stats
+            Column(Modifier.padding(horizontal = 20.dp)) {
+                // 1. Overview stats
+                SectionTitle("At a glance")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(value = "${photos.size}", label = "In live gallery", modifier = Modifier.weight(1f))
-                    StatCard(value = "${members.size}", label = "Members", modifier = Modifier.weight(1f))
+                    StatCard(
+                        value = "${photos.size}",
+                        label = "In live gallery",
+                        accent = LiveGreen,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatCard(
+                        value = "${members.size}",
+                        label = "Members",
+                        accent = Teal,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatCard(
                         value = "${jobs.size}",
-                        label = if (attentionCount > 0) "Pending Â· $attentionCount stuck" else "Pending uploads",
-                        valueColor = if (attentionCount > 0) Danger else Amber,
+                        label = if (attentionCount > 0) "Pending uploads - $attentionCount stuck" else "Pending uploads",
+                        accent = if (attentionCount > 0) Danger else Amber,
                         modifier = Modifier.weight(1f)
                     )
-                    StatCard(value = "${moderated.size}", label = "Hidden / removed", modifier = Modifier.weight(1f))
+                    StatCard(
+                        value = "${moderated.size}",
+                        label = "Hidden / removed",
+                        accent = Danger,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    "Cloud gallery copy: ${formatBytes(photos.sumOf { it.bytes })} across ${photos.size} confirmed shot${if (photos.size == 1) "" else "s"}",
+                    "Cloud gallery: ${formatBytes(photos.sumOf { it.bytes })} across ${photos.size} confirmed shot${if (photos.size == 1) "" else "s"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextLo
                 )
 
-                // 2. Policy
-                Spacer(Modifier.height(14.dp))
+                // 2. Event policy
+                SectionTitle("Event policy")
                 GatherLensCard {
-                    Text("Event policy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "Changes apply to the cloud event record and are written to the audit log.",
+                        "Retention, guest downloads and AI grouping. Changes are saved to the cloud event and written to the audit log.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextLo
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text("RETENTION (POLICY FIELD Â· SIMULATED PURGE)", style = MaterialTheme.typography.labelSmall, color = TextLo)
+                    Spacer(Modifier.height(14.dp))
+                    Text("RETENTION", style = MaterialTheme.typography.labelSmall, color = TextLo)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(30 to "30 days", 90 to "90 days", 365 to "1 year").forEach { (days, label) ->
                             ChoiceChip(text = label, selected = policyRetention == days, onClick = { policyRetention = days })
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text("GUEST DOWNLOADS", style = MaterialTheme.typography.labelSmall, color = TextLo)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -446,33 +366,34 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                             ChoiceChip(text = label, selected = policyDownload == value, onClick = { policyDownload = value })
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Opt-in AI grouping", style = MaterialTheme.typography.titleSmall, color = TextHi)
                             Text(
-                                "When on, the dashboard shows metadata-based groups by day and moment.",
+                                "Shows metadata groups by day and moment when on.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextLo
                             )
                         }
+                        Spacer(Modifier.width(10.dp))
                         Switch(checked = policyAi, onCheckedChange = { policyAi = it })
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     SecondaryButton(
-                        text = if (vm.working == "policy") "Savingâ€¦" else "Apply policy",
+                        text = if (vm.working == "policy") "Saving..." else "Apply policy",
                         onClick = { vm.updatePolicy(policyRetention, policyDownload, policyAi) },
                         enabled = vm.working == null
                     )
                 }
 
-                // 3. Pending on this phone
+                // 3. Pending uploads queued on this phone
                 if (jobs.isNotEmpty()) {
                     SectionTitle("Pending uploads on this phone")
                     GatherLensCard {
                         if (attentionCount > 0) {
                             Text(
-                                "$attentionCount shot${if (attentionCount == 1) "" else "s"} need attention. Retry once your connection and backend settings are fixed â€” the original stays in the encrypted local vault until confirmed.",
+                                "$attentionCount shot${if (attentionCount == 1) "" else "s"} need attention. Retry once your connection and backend settings are fixed - the original stays in the encrypted local vault until confirmed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Danger
                             )
@@ -480,7 +401,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                         }
                         jobs.take(5).forEach { job ->
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 StatusBadge(job.state)
@@ -509,19 +430,19 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                // 4. Duplicate clusters
+                // 4. Duplicate review
                 SectionTitle("Duplicate review")
                 if (clusters.isEmpty()) {
                     InfoNote(
-                        "No near-duplicates detected. GatherLens compares each confirmed photo's SHA-256 (exact copy) and a 64-bit perceptual hash " +
-                            "(Hamming distance â‰¤ 8, visually similar) and always leaves keep / hide / remove to a human."
+                        "No near-duplicates detected. GatherLens compares each confirmed photo's SHA-256 (exact copy) and a 64-bit " +
+                            "perceptual hash (visually similar, Hamming distance <= 8) and always leaves keep / hide / remove to a human."
                     )
                 } else {
                     clusters.forEachIndexed { index, cluster ->
                         GatherLensCard(modifier = Modifier.padding(bottom = 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "Cluster ${index + 1} Â· ${cluster.size} similar shots",
+                                    "Cluster ${index + 1} - ${cluster.size} similar shots",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -530,7 +451,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Same/near-identical hashes. Nothing is auto-deleted â€” pick which copies stay.",
+                                "Same or near-identical hashes. Nothing is auto-deleted - pick which copies stay.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextLo
                             )
@@ -541,8 +462,11 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                             ) {
                                 val bestId = cluster.maxByOrNull { it.bytes }?.id
                                 cluster.forEach { photo ->
-                                    Column(Modifier.width(136.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Surface3)) {
+                                    Column(Modifier.width(168.dp)) {
+                                        Box(
+                                            Modifier.fillMaxWidth().aspectRatio(1f)
+                                                .clip(RoundedCornerShape(12.dp)).background(Surface3)
+                                        ) {
                                             AsyncImage(
                                                 model = vm.thumbs.model(photo.id) ?: photo.localThumbPath,
                                                 contentDescription = "Similar photo by ${photo.contributorName}",
@@ -550,12 +474,12 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             if (photo.id == bestId) {
-                                                Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                                                Box(Modifier.align(Alignment.TopStart).padding(6.dp)) {
                                                     Pill(text = "Largest", color = LiveGreen)
                                                 }
                                             }
                                         }
-                                        Spacer(Modifier.height(4.dp))
+                                        Spacer(Modifier.height(6.dp))
                                         Text(
                                             photo.contributorName,
                                             style = MaterialTheme.typography.labelMedium,
@@ -564,13 +488,13 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            "${formatRelative(photo.capturedAt)} Â· ${formatBytes(photo.bytes)}",
+                                            "${formatRelative(photo.capturedAt)} - ${formatBytes(photo.bytes)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextLo,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(Modifier.height(4.dp))
+                                        Spacer(Modifier.height(6.dp))
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             MiniAction("Keep", LiveGreen, vm.working == null) { vm.moderate(photo, "restore") }
                                             MiniAction("Hide", Amber, vm.working == null) { vm.moderate(photo, "hide") }
@@ -582,44 +506,48 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                         }
                     }
                     Text(
-                        "â€œKeepâ€ confirms the shot stays in the gallery. Use Hide to take it out of the live gallery but keep it recoverable below, or Remove to mark it removed.",
+                        "\"Keep\" confirms the shot stays in the gallery. Hide takes it out of the live gallery but keeps it recoverable below; Remove marks it removed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextLo
                     )
                 }
 
-                // 5. Members & pending display names
-                SectionTitle("Guests & pending queues")
+                // 5. Members
+                SectionTitle("Members")
                 GatherLensCard {
                     if (members.isEmpty()) {
                         Text("No members synced yet.", style = MaterialTheme.typography.bodySmall, color = TextLo)
                     } else {
                         members.forEachIndexed { index, member ->
-                            if (index > 0) Spacer(Modifier.height(10.dp))
+                            if (index > 0) Spacer(Modifier.height(12.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 InitialsAvatar(name = member.displayName)
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(member.displayName, style = MaterialTheme.typography.titleSmall, color = TextHi)
                                     Text(
-                                        "${roleLabel(member.role)} Â· joined ${formatRelative(member.joinedAt)}",
+                                        member.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextHi,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${roleLabel(member.role)} - joined ${formatRelative(member.joinedAt)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = TextLo
+                                        color = TextLo,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(Modifier.width(8.dp))
                                 if (member.pendingCount > 0) {
                                     Pill(text = "${member.pendingCount} pending", color = Amber)
                                 } else {
                                     Pill(text = "Caught up", color = LiveGreen)
                                 }
                             }
-                            // Show approval badge if display name is pending host approval
-                            if (member.pendingCount > 0 && member.role != "host") {
-                                Spacer(Modifier.width(4.dp))
-                                Badge(text = "Host approval needed", color = Amber, modifier = Modifier.padding(4.dp))
-                            }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             "Pending counts are reported by each guest's device as shots wait in its encrypted local queue.",
                             style = MaterialTheme.typography.labelSmall,
@@ -628,161 +556,41 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                // NEW: Pending display names awaiting host approval
-                if (vm.pendingMembers.isNotEmpty()) {
-                    SectionTitle("Pending display names")
-                    GatherLensCard {
-                        vm.pendingMembers.forEachIndexed { index, member ->
-                            if (index > 0) Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                InitialsAvatar(name = member.displayName)
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(member.displayName, style = MaterialTheme.typography.titleSmall, color = TextHi)
-                                    Text(
-                                        "${member.role} · waiting host approval",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextLo
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.fillMaxWidth()) {
-                                    SecondaryButton(
-                                        text = "Approve",
-                                        onClick = { vm.approveMemberDisplayName(member.id, member.displayName) },
-                                        enabled = vm.working == null
-                                    )
-                                    SecondaryButton(
-                                        text = "Reject",
-                                        onClick = { vm.rejectMemberDisplayName(member.id) },
-                                        enabled = vm.working == null,
-                                        icon = Icons.Outlined.Close
-                                    )
-                                }
-                            }
-                        }
-                    }
+                // 6. Device copy management
+                SectionTitle("Event management")
+                GatherLensCard {
+                    Text("On this phone", style = MaterialTheme.typography.titleSmall, color = TextHi)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${ev.name} - hosted by ${ev.hostName ?: "Host"} - you are ${roleLabel(ev.myRole)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextLo
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    SecondaryButton(
+                        text = if (vm.working == "delete-event") "Removing..." else "Remove event from this device",
+                        onClick = { showDeleteDialog = true },
+                        enabled = vm.working == null,
+                        icon = Icons.Outlined.Delete,
+                        contentColor = Danger,
+                        iconTint = Danger
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Removes this event's local copy, cached photo records and pending upload jobs from this phone. Other devices and the cloud event are not changed.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextLo
+                    )
                 }
 
-                // NEW: Upload approval queue - photos waiting for host confirmation
-                if (vm.uploadQueue.isNotEmpty()) {
-                    SectionTitle("Upload approval queue")
-                    GatherLensCard {
-                        vm.uploadQueue.forEachIndexed { index, photo ->
-                            if (index > 0) Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Surface3)) {
-                                    AsyncImage(
-                                        model = vm.thumbs.model(photo.id) ?: photo.localThumbPath,
-                                        contentDescription = "Pending upload by ${photo.contributorName}",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(photo.contributorName, style = MaterialTheme.typography.titleSmall, color = TextHi)
-                                    Text(
-                                        "${formatRelative(photo.capturedAt)} · ${formatBytes(photo.bytes)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextLo,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.fillMaxWidth()) {
-                                    SecondaryButton(
-                                        text = "Approve",
-                                        onClick = { vm.approveUpload(photo.id) },
-                                        enabled = vm.working == null
-                                    )
-                                    SecondaryButton(
-                                        text = "Reject",
-                                        onClick = { vm.rejectUpload(photo.id) },
-                                        enabled = vm.working == null,
-                                        icon = Icons.Outlined.Close
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // NEW: Event management section
-                if (vm.event.value != null) {
-                    SectionTitle("Event management")
-                    GatherLensCard {
-                        var eventName by remember(vm.event.value.id) { mutableStateOf(vm.event.value.name) }
-                        var hostDisplay by remember(vm.event.value.id) { mutableStateOf(vm.event.value.hostName ?: "Admin") }
-                        var retentionDays by remember(vm.event.value.id) { mutableStateOf(vm.event.value.retentionDays) }
-                        var downloadPolicy by remember(vm.event.value.id) { mutableStateOf(vm.event.value.downloadPolicy) }
-                        var aiOptIn by remember(vm.event.value.id) { mutableStateOf(vm.event.value.aiOptIn) }
-                        
-                        Spacer(Modifier.height(8.dp))
-                        TextField(
-                            value = eventName,
-                            onValueChange = { eventName = it },
-                            label = { Text("Event name", style = MaterialTheme.typography.bodySmall, color = TextHi) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        TextField(
-                            value = hostDisplay,
-                            onValueChange = { hostDisplay = it },
-                            label = { Text("Host display name", style = MaterialTheme.typography.bodySmall, color = TextHi) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(30 to "30 days", 90 to "90 days", 365 to "1 year").forEach { (days, label) ->
-                                ChoiceChip(text = label, selected = retentionDays == days, onClick = { retentionDays = days })
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("originals" to "Originals", "thumbnails" to "Thumbnails", "none" to "Off").forEach { (value, label) ->
-                                ChoiceChip(text = label, selected = downloadPolicy == value, onClick = { downloadPolicy = value })
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Column(Modifier.padding(4.dp)) {
-                            Text("Opt-in AI grouping", style = MaterialTheme.typography.titleSmall, color = TextHi)
-                            Switch(checked = aiOptIn, onCheckedChange = { aiOptIn = it })
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        SecondaryButton(
-                            text = vm.working == null && !eventName.isEmpty() ? "Create Event" : vm.working,
-                            onClick = vm.working == null && !eventName.isEmpty() ? { vm.createEvent(eventName, hostDisplay, null, null, retentionDays, downloadPolicy, aiOptIn) } : {},
-                            enabled = vm.working == null && !eventName.isEmpty()
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        if (vm.working != null) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Amber)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        SecondaryButton(
-                            text = "Delete Event",
-                            onClick = { vm.deleteEvent() },
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = Icons.Outlined.Delete,
-                            colors = SecondaryButtonColors(default = Danger, pressed = Danger)
-                        )
-                    }
-                }
-
-                // 6. Opt-in AI grouping
+                // 7. Opt-in AI grouping
                 SectionTitle("AI grouping (opt-in)")
                 GatherLensCard {
                     if (!ev.aiOptIn) {
-                        Text(
-                            "AI grouping is off for this event.",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextHi
-                        )
+                        Text("AI grouping is off for this event.", style = MaterialTheme.typography.titleSmall, color = TextHi)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Turn it on in Event policy above to see live photos grouped by capture day and chosen moment. Grouping uses metadata only â€” no face or outfit recognition.",
+                            "Turn it on in Event policy above to see photos grouped by capture day and chosen moment. Grouping uses metadata only - no face or outfit recognition.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextLo
                         )
@@ -808,7 +616,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                 if (list.isNotEmpty()) add(moment.name to list)
                             }
                             val noMoment = photos.filter { p -> moments.none { it.id == p.momentId } }
-                            if (noMoment.isNotEmpty() && moments.isNotEmpty()) add("No moment" to noMoment)
+                            if (noMoment.isNotEmpty() && moments.isNotEmpty()) add("Other moments" to noMoment)
                         }
                         if (momentGroups.isNotEmpty()) {
                             Spacer(Modifier.height(14.dp))
@@ -833,7 +641,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     Surface(shape = RoundedCornerShape(12.dp), color = Surface3) {
                         Column(Modifier.padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Planned Â· not implemented", style = MaterialTheme.typography.labelMedium, color = Amber, modifier = Modifier.weight(1f))
+                                Text("Planned - not implemented", style = MaterialTheme.typography.labelMedium, color = Amber, modifier = Modifier.weight(1f))
                                 Pill(text = "Mock", color = TextLo)
                             }
                             Spacer(Modifier.height(6.dp))
@@ -846,7 +654,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                // 7. Hidden / removed
+                // 8. Hidden / removed photos
                 SectionTitle("Hidden & removed photos")
                 GatherLensCard {
                     if (moderated.isEmpty()) {
@@ -861,19 +669,22 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             moderated.forEach { photo ->
-                                Column(Modifier.width(132.dp)) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Surface3)) {
+                                Column(Modifier.width(156.dp)) {
+                                    Box(
+                                        Modifier.fillMaxWidth().aspectRatio(1f)
+                                            .clip(RoundedCornerShape(12.dp)).background(Surface3)
+                                    ) {
                                         AsyncImage(
                                             model = vm.thumbs.model(photo.id) ?: photo.localThumbPath,
                                             contentDescription = "Moderated photo by ${photo.contributorName}",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        Box(Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                                        Box(Modifier.align(Alignment.TopStart).padding(6.dp)) {
                                             StatusBadge(photo.status)
                                         }
                                     }
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
                                         photo.contributorName,
                                         style = MaterialTheme.typography.labelMedium,
@@ -881,6 +692,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    Spacer(Modifier.height(4.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         MiniAction("Restore", LiveGreen, vm.working == null) { vm.moderate(photo, "restore") }
                                         MiniAction("Remove", Danger, vm.working == null) { vm.moderate(photo, "remove") }
@@ -891,7 +703,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                // 8. Audit
+                // 9. Audit log
                 SectionTitle("Audit log")
                 GatherLensCard {
                     if (audit.isEmpty()) {
@@ -902,7 +714,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                         )
                     } else {
                         audit.forEachIndexed { index, entry ->
-                            if (index > 0) Spacer(Modifier.height(8.dp))
+                            if (index > 0) Spacer(Modifier.height(10.dp))
                             Row(verticalAlignment = Alignment.Top) {
                                 Box(
                                     Modifier.padding(top = 5.dp).size(7.dp).clip(RoundedCornerShape(50)).background(Amber)
@@ -919,8 +731,8 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                     Text(
                                         buildString {
                                             append(actor)
-                                            if (!entry.targetId.isNullOrBlank()) append(" Â· target ${entry.targetId.take(8)}â€¦")
-                                            if (time.isNotBlank()) append(" Â· $time")
+                                            if (!entry.targetId.isNullOrBlank()) append(" - target ${entry.targetId.take(8)}...")
+                                            if (time.isNotBlank()) append(" - $time")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextLo
@@ -940,14 +752,75 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
             }
         }
     }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            containerColor = Surface1,
+            titleContentColor = TextHi,
+            textContentColor = TextLo,
+            title = { Text("Remove event from this device?") },
+            text = {
+                Text(
+                    "This deletes the local copy of \"${event?.name ?: "this event"}\" and any uploads still queued on this phone. It does not delete the cloud event or other guests' photos.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        vm.deleteLocalEvent(onDeleted = onBack)
+                    }
+                ) {
+                    Text("Remove", color = Danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel", color = TextLo)
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun StatCard(value: String, label: String, modifier: Modifier = Modifier, valueColor: Color = TextHi) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(16.dp), color = Surface2, contentColor = TextHi) {
-        Column(Modifier.padding(14.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = valueColor)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = TextLo)
+private fun StatCard(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    accent: Color = Amber
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = Surface2,
+        contentColor = TextHi,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Box(
+                Modifier.size(width = 26.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextHi,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextLo,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -963,7 +836,7 @@ private fun MiniAction(text: String, color: Color, enabled: Boolean, onClick: ()
     ) {
         Text(
             text,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold
         )
@@ -987,6 +860,13 @@ private fun AiThumbRow(list: List<PhotoEntity>, vm: AdminViewModel) {
             }
         }
     }
+}
+
+private fun roleLabel(role: String): String = when (role) {
+    "host" -> "Host"
+    "co-host" -> "Co-host"
+    "viewer" -> "Viewer"
+    else -> "Guest"
 }
 
 private fun auditLabel(action: String): String = when (action) {

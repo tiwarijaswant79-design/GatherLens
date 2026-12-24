@@ -4,7 +4,9 @@ import com.gatherlens.app.data.local.EventDao
 import com.gatherlens.app.data.local.EventEntity
 import com.gatherlens.app.data.local.MemberDao
 import com.gatherlens.app.data.local.MemberEntity
+import com.gatherlens.app.data.local.PhotoDao
 import com.gatherlens.app.data.local.SettingsStore
+import com.gatherlens.app.data.local.UploadJobDao
 import com.gatherlens.app.data.remote.AuditDto
 import com.gatherlens.app.data.remote.EventDto
 import com.gatherlens.app.data.remote.JoinEventResult
@@ -36,6 +38,8 @@ fun decodeMoments(json: Json, momentsJson: String): List<MomentDto> =
 class EventRepository(
     private val eventDao: EventDao,
     private val memberDao: MemberDao,
+    private val photoDao: PhotoDao,
+    private val jobDao: UploadJobDao,
     private val settings: SettingsStore,
     private val json: Json,
     private val backendProvider: suspend () -> SupabaseBackend?
@@ -179,5 +183,17 @@ class EventRepository(
     suspend fun fetchAudit(eventId: String): Result<List<AuditDto>> = runCatching {
         val backend = backendProvider() ?: error("Backend not configured.")
         backend.fetchAudit(eventId)
+    }
+
+    /**
+     * Removes an event and every local row that belongs to it (photos, queued
+     * upload jobs and members). This only changes this phone's database; the
+     * event on the server is untouched.
+     */
+    suspend fun deleteLocalEvent(eventId: String): Result<Unit> = runCatching {
+        jobDao.deleteByEvent(eventId)
+        photoDao.deleteByEvent(eventId)
+        memberDao.deleteByEvent(eventId)
+        eventDao.deleteById(eventId)
     }
 }

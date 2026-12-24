@@ -1,6 +1,7 @@
 package com.gatherlens.app.ui.components
 
 import android.app.DatePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -74,18 +75,26 @@ fun GatherLensCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
+    val hairline = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
             shape = shape,
             color = Surface2,
-            contentColor = TextHi
+            contentColor = TextHi,
+            border = hairline
         ) {
             Column(Modifier.padding(16.dp), content = content)
         }
     } else {
-        Surface(modifier = modifier.fillMaxWidth(), shape = shape, color = Surface2, contentColor = TextHi) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            color = Surface2,
+            contentColor = TextHi,
+            border = hairline
+        ) {
             Column(Modifier.padding(16.dp), content = content)
         }
     }
@@ -170,19 +179,22 @@ fun SecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    contentColor: Color = TextHi,
+    iconTint: Color = Amber
 ) {
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(48.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp)
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor)
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = Amber)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = iconTint)
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, color = TextHi)
+        Text(text, color = contentColor)
     }
 }
 
@@ -205,8 +217,8 @@ fun Pill(text: String, modifier: Modifier = Modifier, color: Color = Amber) {
 
 fun statusLabel(status: String): String = when (status) {
     PhotoStatus.QUEUED -> "Queued"
-    PhotoStatus.UPLOADING -> "Uploadingâ€¦"
-    PhotoStatus.UPLOADED -> "Uploaded, confirmingâ€¦"
+    PhotoStatus.UPLOADING -> "Uploading..."
+    PhotoStatus.UPLOADED -> "Uploaded, confirming..."
     PhotoStatus.CONFIRMED -> "In gallery"
     PhotoStatus.NEEDS_ATTENTION -> "Needs attention"
     PhotoStatus.HIDDEN -> "Hidden"
