@@ -171,8 +171,8 @@ class CameraViewModel(private val container: AppContainer, private val eventId: 
             container.uploads.enqueueCaptured(eventId, ev.myMemberId, file, selectedMomentId)
                 .onSuccess {
                     _messages.tryEmit(
-                        if (offline) "Offline â€” queued in your encrypted local vault"
-                        else "Saved â€” uploading to the live gallery"
+                        if (offline) "Offline - queued in your encrypted local vault"
+                        else "Saved - uploading to the live gallery"
                     )
                 }
                 .onFailure { _messages.tryEmit(it.message ?: "Could not queue this shot") }
@@ -259,7 +259,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        if (denied) "Camera permission is required to take event photos." else "Requesting camera permissionâ€¦",
+                        if (denied) "Camera permission is required to take event photos." else "Requesting camera permission...",
                         color = TextHi,
                         textAlign = TextAlign.Center
                     )
@@ -344,7 +344,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                         if (!isOnline) {
                             Surface(shape = RoundedCornerShape(12.dp), color = Amber.copy(alpha = 0.92f), contentColor = Ink) {
                                 Text(
-                                    "Offline â€” shots are queued in the encrypted local vault and upload automatically when you reconnect.",
+                                    "Offline - shots are queued in the encrypted local vault and upload automatically when you reconnect.",
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -388,7 +388,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                             if (jobs.isNotEmpty()) {
                                 val attention = jobs.count { it.state == PhotoStatus.NEEDS_ATTENTION }
                                 Pill(
-                                    text = if (attention > 0) "${jobs.size} pending Â· $attention!" else "${jobs.size} pending",
+                                    text = if (attention > 0) "${jobs.size} pending - $attention!" else "${jobs.size} pending",
                                     color = if (attention > 0) Danger else Amber
                                 )
                             }
@@ -435,7 +435,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                             Column(horizontalAlignment = Alignment.End) {
                                 Text("Event camera", style = MaterialTheme.typography.labelSmall, color = TextLo)
                                 Text(
-                                    "Vault â†’ cloud",
+                                    "Vault -> cloud",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextLo
                                 )

@@ -40,7 +40,7 @@ fun formatRelative(millis: Long, now: Long = System.currentTimeMillis()): String
 
 fun formatDateRange(startAt: Long, endAt: Long?): String {
     if (endAt == null || endAt <= startAt || formatDate(startAt) == formatDate(endAt)) return formatDate(startAt)
-    return "${formatDate(startAt)} â€“ ${formatDate(endAt)}"
+    return "${formatDate(startAt)} - ${formatDate(endAt)}"
 }
 
 fun formatBytes(bytes: Long): String = when {

@@ -862,13 +862,6 @@ private fun AiThumbRow(list: List<PhotoEntity>, vm: AdminViewModel) {
     }
 }
 
-private fun roleLabel(role: String): String = when (role) {
-    "host" -> "Host"
-    "co-host" -> "Co-host"
-    "viewer" -> "Viewer"
-    else -> "Guest"
-}
-
 private fun auditLabel(action: String): String = when (action) {
     "create_event" -> "Event created"
     "join_event" -> "Guest joined"

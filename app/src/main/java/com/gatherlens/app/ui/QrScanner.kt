@@ -132,7 +132,7 @@ fun QrScannerView(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (denied) "Camera permission is required to scan the invite QR code." else "Requesting camera permissionâ€¦",
+                    text = if (denied) "Camera permission is required to scan the invite QR code." else "Requesting camera permission...",
                     color = TextHi,
                     textAlign = TextAlign.Center
                 )

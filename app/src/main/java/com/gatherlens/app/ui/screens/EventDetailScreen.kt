@@ -147,7 +147,7 @@ class EventDetailViewModel(private val container: AppContainer, private val even
     fun retryPending() {
         viewModelScope.launch {
             container.uploads.retryAll(eventId)
-            _messages.tryEmit("Retrying pending uploadsâ€¦")
+            _messages.tryEmit("Retrying pending uploads...")
         }
     }
 }
@@ -182,7 +182,7 @@ fun EventDetailScreen(
         if (ev == null) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 GatherLensTopBar(title = "Event", onBack = onBack)
-                Text("Loading eventâ€¦", modifier = Modifier.padding(20.dp), color = TextLo)
+                Text("Loading event...", modifier = Modifier.padding(20.dp), color = TextLo)
             }
             return@Scaffold
         }

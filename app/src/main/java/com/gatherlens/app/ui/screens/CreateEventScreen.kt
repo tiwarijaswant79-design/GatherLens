@@ -114,7 +114,7 @@ fun CreateEventScreen(vm: CreateEventViewModel, onBack: () -> Unit, onCreated: (
             GatherLensTopBar(title = "Create event", subtitle = "You will be the host", onBack = onBack)
             Column(Modifier.padding(horizontal = 20.dp)) {
                 GatherLensCard {
-                    GatherLensTextField(value = vm.name, onValueChange = { vm.name = it }, label = "Event name", placeholder = "Priya & Arjun â€” Reception")
+                    GatherLensTextField(value = vm.name, onValueChange = { vm.name = it }, label = "Event name", placeholder = "Priya & Arjun - Reception")
                     Spacer(Modifier.height(12.dp))
                     GatherLensTextField(value = vm.hostName, onValueChange = { vm.hostName = it }, label = "Your host name", placeholder = "Priya")
                     Spacer(Modifier.height(12.dp))
@@ -188,7 +188,7 @@ fun CreateEventScreen(vm: CreateEventViewModel, onBack: () -> Unit, onCreated: (
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                InfoNote("Day/moment grouping is real metadata grouping. Outfit or face recognition and natural-language search are not implemented â€” they are shown only as clearly labelled demo/planned items.")
+                InfoNote("Day/moment grouping is real metadata grouping. Outfit or face recognition and natural-language search are not implemented - they are shown only as clearly labelled demo/planned items.")
 
                 Spacer(Modifier.height(16.dp))
                 ErrorBanner(vm.error)

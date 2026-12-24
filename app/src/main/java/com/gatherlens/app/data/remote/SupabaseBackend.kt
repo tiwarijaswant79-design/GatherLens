@@ -206,7 +206,7 @@ class SupabaseBackend(
             throw BackendException(
                 502,
                 "That URL answered, but not like a Supabase Data API. Use the Project URL from " +
-                    "Project Settings â†’ Data API (https://<project-ref>.supabase.co), not the dashboard URL."
+                    "Project Settings -> Data API (https://<project-ref>.supabase.co), not the dashboard URL."
             )
         }
     }

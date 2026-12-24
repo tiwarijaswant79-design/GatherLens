@@ -130,7 +130,7 @@ fun JoinScreen(vm: JoinViewModel, onBack: () -> Unit, onJoined: (String) -> Unit
                 contentColor = TextHi
             ) {
                 Text(
-                    "The QR contains a GatherLens invite token like gatherlens://join?invite=â€¦",
+                    "The QR contains a GatherLens invite token like gatherlens://join?invite=...",
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -179,7 +179,7 @@ fun JoinScreen(vm: JoinViewModel, onBack: () -> Unit, onJoined: (String) -> Unit
                     value = vm.tokenInput,
                     onValueChange = { vm.tokenInput = it },
                     label = "Invite code or link",
-                    placeholder = "Paste token or gatherlens://join?invite=â€¦"
+                    placeholder = "Paste token or gatherlens://join?invite=..."
                 )
                 Spacer(Modifier.height(12.dp))
                 ErrorBanner(vm.error)
@@ -187,7 +187,7 @@ fun JoinScreen(vm: JoinViewModel, onBack: () -> Unit, onJoined: (String) -> Unit
                 SecondaryButton(text = "Join event", onClick = { vm.submit() }, enabled = !vm.loading)
                 if (vm.loading) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Joiningâ€¦", style = MaterialTheme.typography.bodySmall, color = TextLo)
+                    Text("Joining...", style = MaterialTheme.typography.bodySmall, color = TextLo)
                 }
                 Spacer(Modifier.height(16.dp))
                 InfoNote(

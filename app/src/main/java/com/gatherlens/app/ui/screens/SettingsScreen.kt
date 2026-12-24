@@ -91,7 +91,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
         val cleanUrl = normalizeSupabaseUrl(rawUrl)
         if (cleanUrl == null) {
-            error = "Use the Supabase Project URL from Project Settings â†’ Data API " +
+            error = "Use the Supabase Project URL from Project Settings -> Data API " +
                 "(https://<project-ref>.supabase.co). Do not paste the dashboard URL or a full /rest/v1/... endpoint."
             status = null
             return
@@ -131,7 +131,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 runCatching { backend.testConnection() }
             }
             testing = false
-            result.onSuccess { status = "Connection OK â€” Supabase responded." }
+            result.onSuccess { status = "Connection OK - Supabase responded." }
                 .onFailure { error = "Connection failed: ${it.message ?: "unknown error"}" }
         }
     }
@@ -193,12 +193,12 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                         value = vm.anonKey,
                         onValueChange = { vm.anonKey = it },
                         label = "Anon / publishable key",
-                        placeholder = "eyJhbGciOiâ€¦"
+                        placeholder = "eyJhbGciOi..."
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Use the Project URL from Supabase â†’ Project Settings â†’ Data API (https://<project-ref>.supabase.co), not the dashboard URL. " +
-                            "Copy the anon / publishable key from the API Keys page â€” never the service-role or secret key. " +
+                        "Use the Project URL from Supabase -> Project Settings -> Data API (https://<project-ref>.supabase.co), not the dashboard URL. " +
+                            "Copy the anon / publishable key from the API Keys page - never the service-role or secret key. " +
                             "The app talks to the bundled security-definer RPCs and the private Storage bucket (event-photos).",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextLo
@@ -214,13 +214,13 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton(
-                            text = if (vm.saving) "Savingâ€¦" else "Save & test",
+                            text = if (vm.saving) "Saving..." else "Save & test",
                             onClick = { vm.saveBackend() },
                             loading = vm.saving,
                             modifier = Modifier.weight(1f)
                         )
                         SecondaryButton(
-                            text = if (vm.testing) "Testingâ€¦" else "Test",
+                            text = if (vm.testing) "Testing..." else "Test",
                             onClick = { vm.testConnection() },
                             enabled = !vm.testing,
                             modifier = Modifier.weight(1f)
@@ -267,18 +267,18 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
 
                 SectionTitle("Honest limits")
                 InfoNote(
-                    "â€¢ Zero-gallery default, not zero RAM â€” the camera still needs memory while a shot is processed.\n" +
-                        "â€¢ Pending shots sit encrypted on this phone (Android Keystore AES-GCM) and are deleted after cloud confirmation. " +
+                    "- Zero-gallery default, not zero RAM - the camera still needs memory while a shot is processed.\n" +
+                        "- Pending shots sit encrypted on this phone (Android Keystore AES-GCM) and are deleted after cloud confirmation. " +
                         "Cloud copies rely on Supabase access controls; do not describe them as end-to-end encrypted.\n" +
-                        "â€¢ Storage is limited by your Supabase plan â€” GatherLens does not offer unlimited free storage.\n" +
-                        "â€¢ Uploads need a network; offline shots sync automatically via WorkManager when you reconnect.\n" +
-                        "â€¢ AI grouping is metadata-only by day and moment (opt-in). Face/outfit grouping and natural-language search are roadmap mocks, not implemented.\n" +
-                        "â€¢ Retention and event expiry fields are policy placeholders with a simulated purge in this prototype."
+                        "- Storage is limited by your Supabase plan - GatherLens does not offer unlimited free storage.\n" +
+                        "- Uploads need a network; offline shots sync automatically via WorkManager when you reconnect.\n" +
+                        "- AI grouping is metadata-only by day and moment (opt-in). Face/outfit grouping and natural-language search are roadmap mocks, not implemented.\n" +
+                        "- Retention and event expiry fields are policy placeholders with a simulated purge in this prototype."
                 )
 
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "GatherLens 0.1.0 Â· prototype for the INNOVART 2027 demo\nKotlin Â· Jetpack Compose Â· CameraX Â· Room Â· WorkManager Â· ML Kit",
+                    "GatherLens 0.1.0 - prototype for the INNOVART 2027 demo\nKotlin - Jetpack Compose - CameraX - Room - WorkManager - ML Kit",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextLo
                 )
