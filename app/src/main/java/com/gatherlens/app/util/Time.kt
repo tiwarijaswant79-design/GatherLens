@@ -52,10 +52,10 @@ fun formatBytes(bytes: Long): String = when {
 
 data class InvitePayload(
     val token: String,
-    val supabaseUrl: String? = null,
-    val supabaseAnonKey: String? = null
+    val backendUrl: String? = null,
+    val backendKey: String? = null
 ) {
-    val hasBackend: Boolean get() = !supabaseUrl.isNullOrBlank() && !supabaseAnonKey.isNullOrBlank()
+    val hasBackend: Boolean get() = !backendUrl.isNullOrBlank() && !backendKey.isNullOrBlank()
 }
 
 private fun decodeQueryValue(value: String): String =
@@ -64,10 +64,10 @@ private fun decodeQueryValue(value: String): String =
 private fun encodeQueryValue(value: String): String =
     URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.name())
 
-fun buildInviteUri(token: String, supabaseUrl: String? = null, supabaseAnonKey: String? = null): String {
+fun buildInviteUri(token: String, backendUrl: String? = null, backendKey: String? = null): String {
     val base = "gatherlens://join?invite=${encodeQueryValue(token)}"
-    val url = supabaseUrl?.trim()?.trimEnd('/').orEmpty()
-    val anon = supabaseAnonKey?.trim().orEmpty()
+    val url = backendUrl?.trim()?.trimEnd('/').orEmpty()
+    val anon = backendKey?.trim().orEmpty()
     return if (url.isNotEmpty() && anon.isNotEmpty()) {
         "$base&url=${encodeQueryValue(url)}&anon=${encodeQueryValue(anon)}"
     } else {

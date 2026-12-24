@@ -1,5 +1,5 @@
-import { Eye, EyeOff, RotateCcw, Trash2 } from 'lucide-react';
-import { MemberDto, PhotoDto } from '../lib/supabase';
+import { Check, Eye, EyeOff, RotateCcw, Trash2, X } from 'lucide-react';
+import { MemberDto, PhotoDto, PhotoModerationAction } from '../lib/amplify';
 
 interface PhotoGridProps {
   photos: PhotoDto[];
@@ -7,7 +7,7 @@ interface PhotoGridProps {
   thumbUrls: Record<string, string>;
   canModerate: boolean;
   busyPhotoId: string | null;
-  onModerate: (photoId: string, action: 'hide' | 'remove' | 'restore') => void;
+  onModerate: (photoId: string, action: PhotoModerationAction) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -59,55 +59,84 @@ export function PhotoGrid({
                   className={`badge ${
                     photo.status === 'confirmed'
                       ? 'badge-live'
-                      : photo.status === 'hidden'
-                      ? 'badge-amber'
-                      : 'badge-danger'
+                      : photo.status === 'removed'
+                      ? 'badge-danger'
+                      : 'badge-amber'
                   }`}
                 >
-                  {photo.status}
+                  {photo.status === 'pending' ? 'pending approval' : photo.status}
                 </span>
               </div>
 
               <div style={{ fontSize: 11, color: 'var(--text-lo)', display: 'flex', justifyContent: 'space-between' }}>
-                <span>{photo.width}×{photo.height}</span>
+                <span>
+                  {photo.width}×{photo.height}
+                </span>
                 <span>{formatBytes(photo.bytes)}</span>
               </div>
 
               {canModerate && (
                 <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                  {photo.status === 'confirmed' ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ flex: 1 }}
-                      disabled={busy}
-                      onClick={() => onModerate(photo.id, 'hide')}
-                    >
-                      <EyeOff size={13} />
-                      Hide
-                    </button>
+                  {photo.status === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ flex: 1 }}
+                        disabled={busy}
+                        onClick={() => onModerate(photo.id, 'approve')}
+                      >
+                        <Check size={13} />
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        disabled={busy}
+                        onClick={() => onModerate(photo.id, 'reject')}
+                        title="Reject upload"
+                      >
+                        <X size={13} />
+                        Reject
+                      </button>
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ flex: 1 }}
-                      disabled={busy}
-                      onClick={() => onModerate(photo.id, 'restore')}
-                    >
-                      {photo.status === 'hidden' ? <Eye size={13} /> : <RotateCcw size={13} />}
-                      Restore
-                    </button>
-                  )}
-                  {photo.status !== 'removed' && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      disabled={busy}
-                      onClick={() => onModerate(photo.id, 'remove')}
-                      title="Remove photo"
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    <>
+                      {photo.status === 'confirmed' ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={busy}
+                          onClick={() => onModerate(photo.id, 'hide')}
+                        >
+                          <EyeOff size={13} />
+                          Hide
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={busy}
+                          onClick={() => onModerate(photo.id, 'restore')}
+                        >
+                          {photo.status === 'hidden' ? <Eye size={13} /> : <RotateCcw size={13} />}
+                          Restore
+                        </button>
+                      )}
+                      {photo.status !== 'removed' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={busy}
+                          onClick={() => onModerate(photo.id, 'remove')}
+                          title="Remove photo"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               )}

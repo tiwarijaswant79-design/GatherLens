@@ -75,6 +75,7 @@ import androidx.lifecycle.viewModelScope
 import com.gatherlens.app.AppContainer
 import com.gatherlens.app.data.decodeMoments
 import com.gatherlens.app.data.local.EventEntity
+import com.gatherlens.app.data.local.MemberEntity
 import com.gatherlens.app.data.local.PhotoStatus
 import com.gatherlens.app.data.local.UploadJobEntity
 import com.gatherlens.app.data.remote.MomentDto
@@ -103,6 +104,8 @@ class CameraViewModel(private val container: AppContainer, private val eventId: 
         container.events.observeEvent(eventId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val jobs: StateFlow<List<UploadJobEntity>> =
         container.jobDao.observeByEvent(eventId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val members: StateFlow<List<MemberEntity>> =
+        container.events.observeMembers(eventId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val moments: StateFlow<List<MomentDto>> = event
         .map { ev -> ev?.let { decodeMoments(container.json, it.momentsJson) } ?: emptyList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -167,6 +170,16 @@ class CameraViewModel(private val container: AppContainer, private val eventId: 
             return
         }
         viewModelScope.launch {
+            val member = container.memberDao.getById(ev.myMemberId)
+            if (member?.status != "active") {
+                runCatching { file.delete() }
+                capturing = false
+                _messages.tryEmit(
+                    if (member?.status == "pending") "Waiting for the host to approve you before you can upload."
+                    else "You are not an active member of this event."
+                )
+                return@launch
+            }
             val offline = !_isOnline.value
             container.uploads.enqueueCaptured(eventId, ev.myMemberId, file, selectedMomentId)
                 .onSuccess {
@@ -196,6 +209,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val event by vm.event.collectAsStateWithLifecycle()
     val jobs by vm.jobs.collectAsStateWithLifecycle()
+    val members by vm.members.collectAsStateWithLifecycle()
     val moments by vm.moments.collectAsStateWithLifecycle()
     val isOnline by vm.isOnline.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -235,6 +249,9 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
 
     val ev = event
     val eventActive = ev?.status == "active"
+    val myMembership = ev?.let { e -> members.firstOrNull { it.id == e.myMemberId } }
+    val memberStatus = myMembership?.status
+    val memberActive = memberStatus == "active"
 
     Scaffold(
         containerColor = Ink,
@@ -292,9 +309,14 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                             maxLines = 1
                         )
                         Text(
-                            if (!isOnline) "Offline queue" else "Tap the shutter to shoot",
+                            when {
+                                ev != null && memberStatus == "pending" -> "Waiting for host approval"
+                                ev != null && !memberActive -> "Not an active member"
+                                !isOnline -> "Offline queue"
+                                else -> "Tap the shutter to shoot"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextLo,
+                            color = if (ev != null && !memberActive) Amber else TextLo,
                             maxLines = 1
                         )
                     }
@@ -318,15 +340,27 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
 
                 Spacer(Modifier.weight(1f))
 
-                if (!isOnline || cameraError != null || !eventActive || jobs.isNotEmpty()) {
+                if (!isOnline || cameraError != null || !eventActive || !memberActive || jobs.isNotEmpty()) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (cameraError != null) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = Danger.copy(alpha = 0.9f), contentColor = Ink) {
+                            Surface(shape = RoundedCornerShape(12.dp), color = Danger.copy(alpha = 0.9f), contentColor = TextHi) {
                                 Text(
                                     cameraError ?: "Camera unavailable",
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        if (ev != null && !memberActive) {
+                            Surface(shape = RoundedCornerShape(12.dp), color = Surface2, contentColor = TextHi) {
+                                Text(
+                                    if (memberStatus == "pending")
+                                        "Waiting for the host to approve your join request. You can shoot once approved."
+                                    else
+                                        "You are not an active member of this event. New shots are blocked.",
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -342,7 +376,7 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                             }
                         }
                         if (!isOnline) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = Amber.copy(alpha = 0.92f), contentColor = Ink) {
+                            Surface(shape = RoundedCornerShape(12.dp), color = Amber.copy(alpha = 0.92f), contentColor = TextHi) {
                                 Text(
                                     "Offline - shots are queued in the encrypted local vault and upload automatically when you reconnect.",
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -401,12 +435,12 @@ fun CameraScreen(vm: CameraViewModel, eventId: String, onBack: () -> Unit) {
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        !eventActive || !granted -> TextLo.copy(alpha = 0.5f)
+                                        !eventActive || !granted || !memberActive -> TextLo.copy(alpha = 0.5f)
                                         vm.capturing -> TextLo
                                         else -> Amber
                                     }
                                 )
-                                .clickable(enabled = granted && eventActive && !vm.capturing) {
+                                .clickable(enabled = granted && eventActive && memberActive && !vm.capturing) {
                                     val cap = imageCapture
                                     if (cap == null) {
                                         vm.onCaptureFailed("Camera is not ready yet.")

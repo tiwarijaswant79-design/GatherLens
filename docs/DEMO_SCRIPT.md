@@ -1,113 +1,140 @@
-# Demo script (two phones, ~5 minutes)
+# Demo script (two phones + web admin, ~6 minutes)
 
-The demo proves four things live: (1) shoot → appears in a shared gallery within seconds, (2) offline shots queue encrypted and sync automatically once without duplicates, (3) the host can review duplicates/policy, and (4) AI is opt-in and honestly labelled.
+This demo shows: guests create accounts and wait for host approval; approved guests shoot; guest uploads wait for host approval before entering the live gallery; the host moderates content and rules; the event creator permanently deletes the cloud event.
 
-## Pre-demo checklist (do 15 minutes before)
+> **Before demoing live:** complete the manual acceptance checks in [`../TESTING.md`](../TESTING.md). The local workspace verified compilation and unit tests only; a live AWS deployment, applied migrations, auth and device flow still need real-environment verification. Do not present unchecked items as working.
 
-- [ ] Supabase project awake (open the dashboard once; free projects may pause after inactivity).
-- [ ] `supabase/schema.sql` has been run; bucket `event-photos` exists (private).
-- [ ] Blink APK installed on **two physical phones** (A = host, B = guest), both with internet (same Wi-Fi or B on A's hotspot).
-- [ ] On **both** phones: Settings → Supabase URL + anon key → **Save & test** → green "Connection OK"; set display names (e.g. "Asha" and "Ravi").
-- [ ] Camera permission granted, media volume up, screens at comfortable brightness, battery saver **off**, both apps kept foregrounded.
-- [ ] Optional: pre-create a throwaway test event and verify one photo flows end-to-end, then clear it or just create a fresh event on stage.
-- [ ] Optional for duplicate cluster: you can take two near-identical shots or take the same shot twice in a row — same scene within a second or two usually gives a close pHash. If no cluster forms naturally, mention that pHash threshold is ≤ 8 and show the Duplicate Review explanation card instead. Do not fake a cluster.
-- [ ] Reset demo state if needed: clear Blink app data on both phones (and optionally truncate tables + clean bucket in Supabase).
+## Pre-demo checklist (15 minutes before)
+
+- [ ] Amplify backend and hosting are deployed and reachable; the production build logs have been checked (the earlier `o23bu8h5z3` deployment had failed).
+- [ ] Both SQL migrations have been applied; `/auth` and `/rest` respond on the backend; `auth.uid()` is mapped to the Better Auth user id.
+- [ ] GatherLens debug APK is installed on **two physical phones** (A = host, B = guest) with internet and camera permission granted.
+- [ ] Web admin is open in a browser at the deployed URL and signed in as the **same host account** used on Phone A.
+- [ ] Test accounts are ready (two different emails/passwords) or sign-up works. If email verification is enabled, accounts are already verified.
+- [ ] Battery saver off, volume up, comfortable brightness. No sensitive/private photos; use a throwaway test event if you want to rehearse.
+- [ ] Optional: rehearse once with a throwaway event and delete it from the cloud afterwards.
 
 ## Roles
-- **Phone A** — host ("Asha"): creates the event, opens Live gallery and Host dashboard.
-- **Phone B** — guest ("Ravi"): scans QR, shoots photos, tests airplane mode.
+
+- **Phone A** - host ("Asha"): creates the event, reviews approvals, shows moderation and cloud delete.
+- **Phone B** - guest ("Ravi"): creates an account, scans the QR, waits for approval, shoots, sees pending status after approval.
+- **Browser** - web admin signed in as Asha's account: shows the same approval queue and moderation controls.
 
 ## Timeline
 
-### 0:00 – 0:20 · Hook
-"Every event has that one person who takes 400 photos and never shares them. Blink is an in-app event camera: guests shoot, photos appear live in a shared gallery, and the phone gallery stays clean."
+### 0:00 - 0:35 - Hook and sign-in
 
-Show Phone A on **Home** (brand, event list, honesty note).
+"Every event has that one person who takes 400 photos and never shares them. GatherLens is an in-app event camera: guests shoot, the host decides what goes live, and approved photos appear in a shared gallery."
 
-### 0:20 – 0:50 · Host creates the event
-Phone A: **Create event**
-- Name: e.g. "Priya & Arjun Sangeet" (or demo event name)
-- Date/end date defaults are fine
-- Moments: keep `Arrival, Ceremony, Reception`
-- Retention chip: 90 days
-- Guest downloads: **Originals** for the first pass (we will change it later)
-- AI opt-in: **off** for now
+Phones A and B: show the GatherLens sign-in screen. Create/sign in with the two Amplify accounts. Mention: email/password is handled by Amplify Auth; only the backend URL and publishable key are embedded in the build/QR.
+
+### 0:35 - 1:05 - Host creates the event
+
+Phone A: **Create event**.
+- Name: e.g. "Priya & Arjun Sangeet"
+- Set moments (`Arrivals, Main Event, Candid` or your own)
+- Policy: retention 90 days, guest downloads Originals, AI opt-in off
 - Tap **Create event**
 
-Event screen appears with the **QR invite**, join code, and buttons: Open camera / Live gallery / Host dashboard. Point out the QR payload is `blink://join?token=…` and the token can be copied if scanning fails.
+The event screen appears with the invite QR/deep link and buttons (Open camera / Live gallery / Host dashboard). Both approval gates (`require_member_approval`, `require_upload_approval`) default to **on** for new events.
 
-### 0:50 – 1:15 · Guest joins by QR
-Phone B: **Join with QR** → **Scan invite QR** (point at Phone A's QR). Display name "Ravi" → **Join**.
-Phone B lands on the same event screen (role shows Guest). Tap **Open camera**; allow camera permission if asked.
-Talk track: "No signup, no app store account, no email — just a display name."
+Talk track: "The QR carries only the invite token plus the public backend URL and publishable key. It is `gatherlens://join?invite=...&url=...&anon=...`."
 
-### 1:15 – 2:00 · Live gallery
-Phone B: take 2–3 photos (use flash or flip camera to show controls; pick a moment chip like "Ceremony" before one shot).
-- Point out the **pending pill** at the bottom of the camera ("1 queued" → clears as confirmed) and the event rule.
-- Phone B's photo appears on **Phone A**: open **Live gallery** (if not already open).
-- Point out on Phone A:
-  - Live pill: **Live · Realtime** (if it shows *Connecting/Offline · polling 4s*, photos still appear within ~4 s — say the polling fallback is intentional).
-  - Grid thumbnails with contributor name, relative time, moment filter chips, contributor filter chips.
-  - Tap a photo: full-size viewer, contributor, size/dimensions, moment, Save button per download policy, "Remove my photo" for own shots.
+### 1:05 - 1:40 - Guest joins and waits for approval
 
-Talk track: "Thumbnail goes first so the gallery fills fast; the original follows; both go directly to cloud storage with short-lived signed URLs — no app server in the middle."
+Phone B: **Join** -> scan Asha's QR (or paste the invite code) -> display name "Ravi" -> submit.
 
-### 2:00 – 2:45 · Offline queue (airplane mode)
-Phone B: turn on **Airplane mode** (keep Wi-Fi off or just cut data; the camera shows an **Offline** banner).
-- Take 2 photos.
-- Point out: pending pill (amber/danger if an upload needs attention), event detail shows **Pending uploads** with status `QUEUED` and attempts, host dashboard's guest list shows pending counts once reported.
-- Phone A's gallery does **not** show these yet — honesty: "They are not fake-uploaded. They sit encrypted on the device."
-- Turn **Airplane mode off** on Phone B. Wait for reconnect: the pending pill clears and the two photos appear on Phone A **once** (no duplicates).
-- Talk track: "Each shot is a UUID generated on the phone. WorkManager retries with backoff. The metadata commit is idempotent, so a retry after a dropped response can't duplicate a photo."
+Phone B shows **"Waiting for approval"** and does not land on the event. It checks status every 4 seconds, with a **Check approval status** button and cancel/back.
 
-If a shot lands in **Needs attention** (e.g. you left airplane mode on for the commit, or token expired): show the error message on the event/detail or camera pending indicator and tap **Retry** (Event detail pending card / Settings → Retry pending uploads). Explain the 8-attempt cap is deliberate, not infinite silent retry.
+Phone A: open **Host dashboard -> Approvals** (or look at the web admin queue). Ravi appears under pending members by display name.
 
-### 2:45 – 3:40 · Host dashboard: duplicates, moderation, policy
-Phone A: Back to the event → **Host dashboard**. Walk down the dashboard:
+Talk track: "The join RPC inserted Ravi as `pending`. The app doesn't persist the event or unlock the camera until the host approves."
 
-1. **Stats row** — gallery count, members, pending jobs/attention, hidden/removed, cloud copy size.
-2. **Event policy** — change guest downloads to **Thumbnails only** (or None), retention 30/90/365, AI switch off for now. Tap **Apply policy**.
-   - Phone B: reopen/tap Save on a photo → observe it saves a thumbnail (labelled) or is blocked for "none". Host A can still save originals.
-3. **Pending uploads** (if any jobs exist) — attempts, state badges, error text, Retry all.
-4. **Duplicate review** — "Safe duplicates, human decision". If a cluster exists: point out "Largest" tag and the Keep / Hide / Remove actions. Tap **Hide** on one duplicate → it disappears from Phone A's Live gallery and appears under **Hidden & removed** with Restore / Remove. Tap **Restore** or Remove to show reversal.
-   - If no cluster formed: read the explanation note aloud — exact SHA-256 duplicates and dHash near-duplicates (Hamming ≤ 8) are grouped for human review only; nothing auto-deletes.
-5. **Guests & pending queues** — member list with role and pending count ("Caught up" when zero).
-6. **AI grouping (opt-in)** — currently off: card explains it's off. Turn AI opt-in on in policy → apply. Now the card shows grouping by day and by moment, and the always-visible **"Planned · not implemented"** block for outfit/face grouping and natural-language search. Say clearly: "Today it's metadata grouping only; those two capabilities are roadmap."
-7. **Audit log** — recent actions with actor names and relative times (create event, joins, commits, moderation, policy updates).
+### 1:40 - 2:05 - Host approves member
 
-### 3:40 – 4:15 · Privacy & honesty close
-Return to Home / Settings. Hit the honest limits briefly:
-- Zero-gallery default is real; **zero RAM is not claimed**, and it is not unlimited storage.
-- Pending copies are AES-256-GCM encrypted on-device; cloud copies are not end-to-end encrypted.
-- Retention/expiry is stored policy + simulated in this prototype; no scheduled cloud purge yet.
-- Prototype uses permissive read RLS with no accounts; production checklist is documented in `docs/PRIVACY_AND_HONESTY.md`.
-- Uploads are best-effort per network; visible per-photo states and a 4-second polling fallback make that honest.
+Phone A: tap **Approve** for Ravi.
 
-### 4:15 – 4:45 · Buffer
-Extra shots, switch event policy back to Originals, show downloading a confirmed photo (Save → `Pictures/Blink`), or show the audit log growing. Stop talking and let the live gallery do the work.
+Phone B advances automatically within about 4 seconds (or tap **Check approval status**). The event detail opens; **Open camera** and **Live gallery** appear.
+
+Optional demo of rejection: if using a third test account, tap **Reject/Decline** for it. That guest sees "The host removed you from this event", stops polling and does not re-enter the pending queue. Host can explicitly **Re-approve** the member later from the removed/declined list.
+
+### 2:05 - 2:50 - Guest shoots; upload waits for approval
+
+Phone B: tap **Open camera** -> allow camera permission -> take 2-3 photos (try a moment chip if shown).
+
+On Phone B: recent shots show the photo with **Waiting for host** status (`AWAITING_APPROVAL`). The live gallery stays hidden/empty until approved.
+
+Talk track: "Each shot is compressed on-device into a JPEG + 512px thumbnail. The pending copy is encrypted locally with Android Keystore AES-GCM, then uploaded as base64 through the publishable key and committed with an idempotent photo id. Because upload approval is on and Ravi isn't host/co-host, the server stored it as `pending`."
+
+### 2:50 - 3:25 - Host approves uploads; live gallery
+
+Phone A: on the event screen, tap **Check approval status** / let polling refresh. The pending count updates. Open **Host dashboard -> Approvals** (Android) or the web admin pending photo filter. Pending uploads show thumbnails with **Approve** / **Reject**.
+
+Phone A: tap **Approve** on the uploads, then open **Live gallery**.
+
+- Phone B: tap **Live gallery** / wait for the 4-second poll; approved photos now appear.
+- Phone A: gallery shows confirmed thumbnails with contributor name, relative time, moment/contributor filters. Tap a photo for the viewer and Save/Remove my photo controls.
+
+Web admin: refresh/poll the detail view; shows confirmed photos, pending count and the same moderation controls.
+
+Talk track: "No realtime socket here: both apps poll. The gallery refreshes every 4 seconds, so expect a few seconds of latency, not instant push."
+
+Optional: reject a pending upload in a second round and show it disappears from the pending queue and never enters the gallery.
+
+### 3:25 - 4:05 - Moderation and approval rules
+
+Phone A or web admin:
+1. **Hide** a confirmed photo -> it disappears from the gallery. **Restore** -> it returns. **Remove** -> it leaves the gallery.
+2. In web admin, open the **approval rules** switches. Toggle upload approval off and have Phone B take a shot -> it publishes directly as confirmed. Toggle it back on.
+3. Turn member approval off and submit a new guest join -> it becomes active immediately. Turning a rule off also auto-releases items currently waiting behind that rule.
+4. Point out the audit log (Android Host dashboard Audit, and web admin) recording joins, commits, approvals/moderation, rule/policy changes.
+
+Talk track: "Approval is real server-side state, not just a UI filter. Host and co-host permissions are enforced in SQL; ordinary members can only remove their own photo."
+
+### 4:05 - 4:45 - Offline queue (optional if time)
+
+Phone B: enable airplane mode, take a photo. Show it stays queued locally encrypted (and needs-attention handling if connectivity fails mid-commit). Disable airplane mode; WorkManager retries and the photo commits once. Host then approves it as before.
+
+If the guest was removed while jobs were queued, explain the upload engine re-checks active membership and will not upload; the server also rejects non-active members.
+
+### 4:45 - 5:20 - Permanent cloud event delete (creator only)
+
+Browser (signed in as the event creator): scroll to the Danger zone, tap **Delete event**, read the confirmation modal, confirm. Or Android Approvals -> **Delete cloud event for everyone** -> confirm.
+
+Talk track: "Only the original creator can call `delete_event`; co-hosts see the control disabled and the SQL also rejects them. The server deletes the event row and foreign-key cascades remove members, moments, photos, all stored photo bytes in `photo_files` and audit rows."
+
+Show: phone A (host) returns to Home with the event removed. Phone B's next sync discovers the event is gone and clears its cached event/photos; the event detail shows the unavailable message instead of stale content. Web admin list refreshes without the event.
+
+### 5:20 - 5:40 - Limits and close
+
+Be explicit:
+- Photos are stored base64 in Postgres (`photo_files`), not S3/object storage; fine for a demo/small event, not large events.
+- Gallery/approval updates are polling (4-6 s), no realtime websocket.
+- Cloud copies are not end-to-end encrypted.
+- Retention/download policy is stored and honoured for in-app downloads, but no scheduled retention purge job exists yet.
+- Join tokens are random 24-hex strings stored in clear; no expiry/rotation yet.
+- Removed/hidden/moderated photo bytes stay in the DB until the whole event is deleted.
+- This workspace verified local builds/tests only, not the live AWS deployment.
 
 ## Q&A cheat sheet
 
 **Q: What happens if the app is killed while a photo is queued?**
-Jobs and photo states are in Room, files in the encrypted vault. On next start (or via WorkManager) the queue resumes and uploads once.
+Room holds the job/state; the encrypted local copy is in app-private storage. WorkManager resumes and commits once with the same photo UUID (idempotent).
 
-**Q: What if I take the same photo twice or retries happen?**
-Device photo UUID + `x-upsert: false` + `ON CONFLICT (id) DO NOTHING` guarantee one gallery entry per shot. Near-duplicate *content* is a separate, human-reviewed admin feature.
+**Q: What if retries happen?**
+Photo id is generated on-device; `put_photo_file` is conflict-safe and `commit_photo` is idempotent by photo id, so a retry doesn't duplicate the gallery entry.
 
-**Q: Is this "zero storage"?**
-No. The phone's *gallery* stays clean by default and temp copies are deleted after confirmation. Pending shots use encrypted app-private storage; the cloud uses your Supabase project's storage quota.
+**Q: Can a declined guest just rejoin?**
+No. `join_event` rejects an existing `removed` member until a host/co-host explicitly re-approves them. The Android join screen stops polling on that error.
 
-**Q: Where's the AI?**
-Opt-in flag and metadata grouping (day/moments) are real today. Face/outfit grouping and natural-language search are planned mocks, clearly labelled. ML Kit in the app is only used to read QR codes.
+**Q: Who can delete the event?**
+Only the creator (`events.host_user_id = auth.uid()`). Co-hosts can review approvals, moderate photos and change policy, but not delete the event.
 
-**Q: Is my photo private?**
-It's private in the sense of no public gallery and private Storage bucket with signed URLs, plus encrypted local pending copies. But cloud copies are not E2E encrypted, and the prototype's RLS is permissive; do not use it for sensitive content before the production hardening in the privacy doc.
+**Q: Is this end-to-end encrypted or zero storage?**
+No. Pending local copies are AES-GCM encrypted in app-private storage and deleted after confirmation; cloud copies are base64 rows in the database protected by server-side access controls/RLS, not E2E. Photos consume database storage. Don't claim zero RAM or unlimited storage.
 
-**Q: What if the network is slow?**
-Thumbnail uploads first (512 px) then original; the gallery can show progress state; WorkManager retries transient failures. It is not instant on weak networks and we don't claim it.
+**Q: Why Amplify-native instead of Supabase?**
+The prototype replaced its Supabase client/schema/Edge Function with one Amplify-native contract: Better Auth for accounts, PostgREST-compatible `/rest` over Postgres with RLS + security-definer RPCs, and a single reviewable set of SQL migrations. One auth/data stack instead of two.
 
-**Q: Why Supabase and not Firebase?**
-The blueprint left it open. Supabase gave us Postgres RPCs (server-validated role checks and idempotent commit), signed Storage URLs, and Realtime `postgres_changes` with a WebSocket we can speak from a ~150-line OkHttp client — no heavy SDK, and the whole backend is one reviewable SQL file.
-
-**Q: 5-day scope — what would you do next with a week?**
-Anonymous auth + strict RLS, server-enforced download tiers, real retention purge, EXIF stripping, on-device opt-in AI grouping, resumable uploads, iOS client.
+**Q: What's still roadmap?**
+Object storage/S3, realtime push, scheduled retention purge, join-token expiry/rotation/hashing, EXIF stripping hardening, rate limiting/abuse controls, SQL/RLS integration tests and live device E2E verification.

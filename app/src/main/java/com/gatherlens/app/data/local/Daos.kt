@@ -54,7 +54,7 @@ interface MemberDao {
 @Dao
 interface PhotoDao {
     @Query(
-        "SELECT * FROM photos WHERE eventId = :eventId AND status NOT IN ('REMOVED','HIDDEN') " +
+        "SELECT * FROM photos WHERE eventId = :eventId AND status NOT IN ('REMOVED','HIDDEN','AWAITING_APPROVAL') " +
             "ORDER BY capturedAt DESC"
     )
     fun observeGallery(eventId: String): Flow<List<PhotoEntity>>

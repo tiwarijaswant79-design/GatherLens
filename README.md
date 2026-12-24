@@ -1,57 +1,72 @@
 # GatherLens
 
-GatherLens is a private Android event camera and shared photo album for authorized groups.
+GatherLens is a private event camera: guests shoot photos on Android, uploads are reviewed by the host, and approved photos appear in a shared gallery. A React web console gives the host/co-host live approval queues, moderation, audit history and permanent cloud event deletion.
 
-This workspace contains the GatherLens MVP implementation, based on the inspected Blink prototype and upgraded to GatherLens branding and package identity.
+The project now uses an **Amplify-native backend contract**: Better Auth under `/auth`, a PostgREST-compatible data/RPC API under `/rest`, Postgres migrations in `migrations/`, and only the publishable backend key on clients. The old Supabase client, schema and Edge Function were removed.
 
-## Features
+## Implemented in source
 
-- Jetpack Compose Kotlin Android app
-- CameraX photo capture and preview
-- Room and WorkManager offline upload queue
-- AES-GCM encrypted local upload vault
-- Supabase Storage upload and Realtime gallery
-- QR and custom-deep-link invite joining
-- Quality screening, upload retry, thumbnails and gallery
-- Supabase SQL migrations and RLS design
+- **Android app** (`app/`): Kotlin, Jetpack Compose, CameraX, Room, WorkManager, Android Keystore AES-GCM local upload vault.
+- **Amplify authentication**: email/password sign-up and sign-in, session cookie stored in app-private storage, short-lived bearer token for data calls. Android shows a sign-in/create-account screen before Home.
+- **Member approval**: `join_event` creates a `pending` member when the event requires member approval (default `true`). Pending guests see a waiting screen and do not get a local event, camera or gallery until the host approves them. Declined/removed guests cannot re-enter the pending queue automatically; the host can explicitly re-approve them.
+- **Upload approval**: shots are compressed, encrypted locally and uploaded with the publishable key. `commit_photo` stores guest uploads as `pending` when upload approval is required (default `true`). Pending uploads are excluded from the live gallery and shown in host approvals on Android and web.
+- **Approval controls**: host/co-host can approve or reject pending members and pending uploads, and toggle the two approval rules. Turning a rule off releases items waiting behind that rule. Web admin has the same controls.
+- **Moderation**: host/co-host can confirm, hide, restore or remove photos; a guest can remove only their own photo. Actions are written to `audit_log`.
+- **Cloud event delete**: event creator only (`host_user_id = auth.uid()`). The `delete_event` RPC deletes the event row; foreign-key cascades remove members, moments, photos, every stored `photo_files` row and audit rows. The Android host removes its local copy after cloud success; other clients clear cached copies when they sync and discover the event is gone. Web admin requires an explicit confirmation modal.
+- **Web admin** (`web-admin/`): Vite + React + TypeScript + Tailwind. Sign in with an Amplify account, create events, view QR, review pending members and uploads, moderate photos, change policy, inspect audit log, and delete the cloud event. It polls every few seconds for the live queue.
+- **Hosting build config** (`amplify.jsonc`): builds the static web admin from `web-admin/` and serves `web-admin/dist` with SPA fallback.
 
-## Requirements
+## Approvals workflow
 
-- Windows + Android Studio
-- JDK 17
-- Android SDK 35
-- Android device or emulator, API 26+
-- Supabase project
+1. Host creates an event. Host is inserted as an active `host` member. Both approval flags default to `true`.
+2. Guest creates/signs in to an account, scans the host QR and enters a display name. `join_event` returns `member.status = pending`.
+3. Guest waits on "Waiting for approval"; the screen polls every 4 seconds. Host sees the display name in Approvals (Android host dashboard and web admin) and chooses Approve or Reject.
+4. Once approved, the guest's next poll returns `active`, persists the local event and opens it. Camera and gallery buttons unlock. A removed/declined guest gets a final error and stops polling.
+5. An active guest captures a shot. It is queued offline-safely, then uploaded with `put_photo_file` and committed with `commit_photo`. For a guest when upload approval is on, the photo is `pending` and stays hidden from the gallery; the shooter sees "Waiting for host" in their recent shots.
+6. Host approves (`confirm`/`approve`) or rejects (`remove`/`reject`) pending uploads. Approved photos become `confirmed` and appear in the gallery after the next 4-second refresh. Rejected photos become `removed`.
+7. Host can modify approval rules at any time. Root/co-host permissions are checked in SQL, not just in the UI.
 
-## Configure
+## Configure and run
 
-1. Create a Supabase project.
-2. Run `supabase/schema.sql`, then `supabase/migrations/20261222_gatherlens_mvp.sql` in the SQL editor.
-3. Copy `.env.example` to `local.properties` values or set build environment variables.
-4. Build:
+Backend values are public client configuration, not secrets:
 
 ```powershell
-$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"
-$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
-.\gradlew.bat assembleDebug --console=plain
+$env:AMPLIFY_BACKEND_URL = "https://your-backend-url"
+$env:AMPLIFY_BACKEND_PUBLISHABLE_KEY = "your-publishable-key"
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+- **Database**: apply `migrations/20261224000000_gatherlens_init.sql`. If that migration was already applied before the approval follow-up, also apply `migrations/20261224000001_approvals_followup.sql`. The follow-up only replaces defaults/functions and grants idempotently.
+- **Android**: put the two values in local.properties or environment variables, then build with JDK 17 and Android SDK 35:
 
-## Security configuration
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain
+```
 
-Only configure `SUPABASE_URL` and `SUPABASE_ANON_KEY` in the app. Never put a service-role key, database password or JWT secret in local.properties, BuildConfig, source, APK or QR data.
+APK output: `app/build/outputs/apk/debug/app-debug.apk` and a copy at `releases/GatherLens-debug.apk`.
 
-The QR/deep link carries only `gatherlens://join?invite=<token>`. Invitation validation must be performed server-side.
+- **Web admin**:
 
-## Status
+```powershell
+cd web-admin
+npm ci
+npm run build
+```
 
-See [STATUS.md](STATUS.md). The baseline demo backend is prototype-style and is not production-ready until live Supabase Auth, member-scoped RLS, storage policies and invitation validation are fully exercised.
+For local dev: `npm run dev`. For Amplify hosting, the root `amplify.jsonc` installs/builds inside `web-admin/` and serves `web-admin/dist`.
 
-## Web Admin (Vercel)
+See [AMPLIFY_SETUP.md](AMPLIFY_SETUP.md), [docs/SETUP.md](docs/SETUP.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TESTING.md](TESTING.md) and [STATUS.md](STATUS.md).
 
-- Source: `web-admin/` (Vite + React + TypeScript)
-- Live URL: https://gatherlens-admin.vercel.app
-- Only the admin enters `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Generated QR codes encode `gatherlens://join?invite=<token>&url=<supabaseUrl>&anon=<supabaseAnonKey>` so guests only scan the QR.
+## Honest verification status
 
-Updates on 22nd DEC
+Locally verified in this workspace on 2026-12-24:
+
+- `web-admin`: `npm run build` (`tsc -b && vite build`) passes.
+- Android: `:app:testDebugUnitTest` passes 11/11 tests; `:app:assembleDebug` builds successfully.
+
+Not verified here (no credentials or devices):
+
+- Live AWS Amplify production deployment `o23bu8h5z3` and its build/runtime logs. The previous production deployment failed; inspect the Amplify console or provide AWS auth to read the logs.
+- Executing the SQL migrations against the live database.
+- Real two-device sign-in/join/approval/upload flow or live web admin against the backend.
+
+See [STATUS.md](STATUS.md) for the full honest status and limits.

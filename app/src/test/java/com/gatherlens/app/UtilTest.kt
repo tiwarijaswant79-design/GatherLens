@@ -1,10 +1,15 @@
 package com.gatherlens.app
 
 import com.gatherlens.app.data.PhotoProcessor
+import com.gatherlens.app.data.local.PhotoStatus
+import com.gatherlens.app.data.remote.normalizeBackendUrl
+import com.gatherlens.app.util.buildInviteUri
 import com.gatherlens.app.util.formatBytes
 import com.gatherlens.app.util.joinTokenFromQr
+import com.gatherlens.app.util.parseInviteQr
 import com.gatherlens.app.util.parseIsoMillis
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +47,40 @@ class UtilTest {
         assertNull(parseIsoMillis("not-a-date"))
         assertNull(parseIsoMillis(null))
         assertNull(parseIsoMillis(""))
+    }
+
+    @Test fun inviteRoundTripCarriesBackendForGuestQr() {
+        val uri = buildInviteUri("AbC123xYz", "https://backend.example.test/rest/", "pk test/+?&")
+        val parsed = parseInviteQr(uri)
+        assertEquals("AbC123xYz", parsed.token)
+        assertEquals("https://backend.example.test/rest", parsed.backendUrl)
+        assertEquals("pk test/+?&", parsed.backendKey)
+        assertTrue(parsed.hasBackend)
+    }
+
+    @Test fun parseInviteReadsLegacyUrlParamsAndRawToken() {
+        val legacy = parseInviteQr("gatherlens://join?invite=abc123&supabase_url=https%3A%2F%2Flegacy.test&anon_key=key")
+        assertEquals("abc123", legacy.token)
+        assertEquals("https://legacy.test", legacy.backendUrl)
+        assertEquals("key", legacy.backendKey)
+        assertFalse(parseInviteQr("plain-code-123").hasBackend)
+        assertEquals("plain-code-123", parseInviteQr("plain-code-123").token)
+    }
+
+    @Test fun backendUrlNormalizationStripsApiSuffixesAndRequiresHttps() {
+        assertEquals("https://backend.example.test", normalizeBackendUrl(" https://backend.example.test/rest/ "))
+        assertEquals("https://backend.example.test", normalizeBackendUrl("https://backend.example.test/auth"))
+        assertNull(normalizeBackendUrl("http://backend.example.test"))
+        assertNull(normalizeBackendUrl("https://backend.example.test/?query=1"))
+        assertNull(normalizeBackendUrl("not a url"))
+    }
+
+    @Test fun pendingUploadStatesAreDistinctFromApprovalWait() {
+        assertTrue(PhotoStatus.isPending(PhotoStatus.QUEUED))
+        assertTrue(PhotoStatus.isPending(PhotoStatus.UPLOADING))
+        assertTrue(PhotoStatus.isPending(PhotoStatus.UPLOADED))
+        assertFalse(PhotoStatus.isPending(PhotoStatus.AWAITING_APPROVAL))
+        assertFalse(PhotoStatus.isPending(PhotoStatus.CONFIRMED))
     }
 
     @Test fun hammingMeasuresDHashBits() {

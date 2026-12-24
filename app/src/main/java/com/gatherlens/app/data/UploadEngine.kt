@@ -11,7 +11,7 @@ import com.gatherlens.app.data.local.SettingsStore
 import com.gatherlens.app.data.local.UploadJobDao
 import com.gatherlens.app.data.local.UploadJobEntity
 import com.gatherlens.app.data.remote.BackendException
-import com.gatherlens.app.data.remote.SupabaseBackend
+import com.gatherlens.app.data.remote.AmplifyBackend
 import com.gatherlens.app.util.parseIsoMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +40,7 @@ class UploadEngine(
     private val vault: LocalVault,
     private val processor: PhotoProcessor,
     private val scheduler: UploadScheduler,
-    private val backendProvider: suspend () -> SupabaseBackend?
+    private val backendProvider: suspend () -> AmplifyBackend?
 ) {
     private val appContext = context.applicationContext
     private val thumbCacheDir = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
@@ -59,6 +59,12 @@ class UploadEngine(
         val event = eventDao.getById(eventId) ?: throw IllegalStateException("Event not found on this phone.")
         if (event.status != "active") throw IllegalStateException("This event is closed, so new shots cannot be uploaded.")
         val member = memberDao.getById(memberId) ?: throw IllegalStateException("Your guest profile is missing. Re-join the event.")
+        if (member.status == "pending") {
+            throw IllegalStateException("Waiting for the host to approve you before you can upload photos.")
+        }
+        if (member.status != "active") {
+            throw IllegalStateException("You are not an active member of this event, so new shots are blocked.")
+        }
         val keepOriginal = settings.current().keepOriginal
 
         val processed = withContext(Dispatchers.Default) { processor.process(tempFile) }
@@ -172,7 +178,7 @@ class UploadEngine(
         needsRetry || jobDao.getAll().any { it.state != PhotoStatus.NEEDS_ATTENTION }
     }
 
-    private suspend fun processOne(job: UploadJobEntity, backend: SupabaseBackend): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun processOne(job: UploadJobEntity, backend: AmplifyBackend): Outcome = withContext(Dispatchers.IO) {
         val photo = photoDao.getById(job.photoId)
         if (photo == null) {
             jobDao.delete(job.photoId)
@@ -194,6 +200,13 @@ class UploadEngine(
         if (event.status != "active") {
             return@withContext markAttention(photo, job, job.attempts, "Event is closed. This shot was kept as needs-attention.")
         }
+        val member = memberDao.getById(photo.memberId)
+        if (member?.status == "pending") {
+            return@withContext markAttention(photo, job, job.attempts, "Waiting for host approval before upload. Retry after you are approved.")
+        }
+        if (member?.status != "active") {
+            return@withContext markAttention(photo, job, job.attempts, "You are not an active member of this event, so this shot cannot be uploaded.")
+        }
 
         val attempt = job.attempts + 1
         val workingJob = job.copy(attempts = attempt, state = PhotoStatus.UPLOADING, lastError = null)
@@ -206,13 +219,8 @@ class UploadEngine(
             val fullBytes = runCatching { vault.readEncrypted(fullPath) }
                 .getOrElse { throw PermanentUploadException("Could not read the encrypted local copy.") }
 
-            // 1. Thumbnail goes first so the live gallery can populate quickly.
-            val thumbTarget = backend.createSignedUploadUrl(photo.thumbPath)
-            backend.uploadToSignedUrl(thumbTarget, thumbBytes)
-
-            // 2. Full-resolution original.
-            val fullTarget = backend.createSignedUploadUrl(photo.storagePath)
-            backend.uploadToSignedUrl(fullTarget, fullBytes)
+            backend.putFile(photo.eventId, photo.thumbPath, thumbBytes)
+            backend.putFile(photo.eventId, photo.storagePath, fullBytes)
 
             photoDao.updateState(photo.id, PhotoStatus.UPLOADED, null)
             jobDao.upsert(workingJob.copy(state = PhotoStatus.UPLOADED))
@@ -221,9 +229,6 @@ class UploadEngine(
             val committed = backend.commitPhoto(
                 photoId = photo.id,
                 eventId = photo.eventId,
-                memberId = photo.memberId,
-                storagePath = photo.storagePath,
-                thumbPath = photo.thumbPath,
                 bytes = photo.bytes,
                 width = photo.width,
                 height = photo.height,
@@ -236,6 +241,7 @@ class UploadEngine(
             // 4. Cloud confirmed both bytes and metadata -> zero-gallery cleanup.
             val uploadedAt = parseIsoMillis(committed.uploadedAt) ?: System.currentTimeMillis()
             photoDao.markConfirmed(photo.id, uploadedAt)
+            if (committed.status == "pending") photoDao.updateStatus(photo.id, PhotoStatus.AWAITING_APPROVAL)
             vault.delete(fullPath)
             vault.delete(vault.newThumbPath(photo.id))
             jobDao.delete(photo.id)
@@ -289,7 +295,7 @@ class UploadEngine(
         runCatching {
             val pending = jobDao.getByEvent(eventId).size
             memberDao.updatePending(memberId, pending)
-            backendProvider()?.syncPending(memberId, pending)
+            backendProvider()?.syncPending(eventId, pending)
         }
     }
 

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +58,7 @@ import com.gatherlens.app.ui.theme.Amber
 import com.gatherlens.app.ui.theme.Danger
 import com.gatherlens.app.ui.theme.Ink
 import com.gatherlens.app.ui.theme.LiveGreen
+import com.gatherlens.app.ui.theme.Outline
 import com.gatherlens.app.ui.theme.Surface2
 import com.gatherlens.app.ui.theme.Surface3
 import com.gatherlens.app.ui.theme.Teal
@@ -75,7 +77,7 @@ fun GatherLensCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val hairline = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+    val hairline = BorderStroke(1.dp, Outline.copy(alpha = 0.6f))
     if (onClick != null) {
         Surface(
             onClick = onClick,
@@ -160,10 +162,10 @@ fun PrimaryButton(
         modifier = modifier.fillMaxWidth().height(52.dp),
         enabled = enabled && !loading,
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Ink, disabledContainerColor = Surface3, disabledContentColor = TextLo)
+        colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = TextHi, disabledContainerColor = Surface3, disabledContentColor = TextLo)
     ) {
         if (loading) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Ink)
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = TextHi)
             Spacer(Modifier.width(10.dp))
         } else if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -203,8 +205,8 @@ fun Pill(text: String, modifier: Modifier = Modifier, color: Color = Amber) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
-        contentColor = color
+        color = color.copy(alpha = 0.28f),
+        contentColor = lerp(color, TextHi, 0.6f)
     ) {
         Text(
             text,
@@ -223,6 +225,7 @@ fun statusLabel(status: String): String = when (status) {
     PhotoStatus.NEEDS_ATTENTION -> "Needs attention"
     PhotoStatus.HIDDEN -> "Hidden"
     PhotoStatus.REMOVED -> "Removed"
+    PhotoStatus.AWAITING_APPROVAL -> "Waiting for host"
     else -> status
 }
 
@@ -249,7 +252,7 @@ fun InitialsAvatar(name: String, size: Dp = 36.dp, modifier: Modifier = Modifier
         modifier = modifier.size(size).clip(CircleShape).background(Amber.copy(alpha = 0.22f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(initials, color = Amber, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
+        Text(initials, color = TextHi, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp)
     }
 }
 
@@ -397,7 +400,7 @@ fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
         modifier = modifier,
         shape = RoundedCornerShape(50),
         color = if (selected) Amber else Surface3,
-        contentColor = if (selected) Ink else TextHi
+        contentColor = TextHi
     ) {
         Text(
             text,

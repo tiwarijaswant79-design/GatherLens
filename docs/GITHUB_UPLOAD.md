@@ -1,74 +1,75 @@
-# Publishing to GitHub
+# Publishing GatherLens to GitHub
 
-The repository is already clean of build artifacts, IDE files and local secrets (see `.gitignore`). A ready-to-upload archive `Blink_GitHub_Repository.zip` is generated next to the project folder on the Desktop and also contains a `.gitignore` excluding `local.properties`, `build/`, `.gradle/` and IDE folders.
+The repository lives at `https://github.com/tiwarijaswant79-design/GatherLens` on branch `main`.
 
-## Option A — Push with Git (recommended)
+## What is in the repo
 
-Requires [Git for Windows](https://git-scm.com/download/win) (or Git on macOS/Linux) and the [GitHub CLI](https://cli.github.com/) (`gh`) authenticated once with `gh auth login`.
+- Android project: `app/`, `gradle/`, `gradlew`, `gradlew.bat`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`
+- Amplify-native backend contract: `migrations/20261224000000_gatherlens_init.sql`, `migrations/20261224000001_approvals_followup.sql`
+- Hosting config: `amplify.jsonc` (builds `web-admin/` -> `web-admin/dist`, SPA fallback `/index.html`)
+- Web admin: `web-admin/` (React + Vite + TypeScript + Tailwind)
+- Android automation: `.github/workflows/build-apk.yml`
+- Docs: `README.md`, `AMPLIFY_SETUP.md`, `STATUS.md`, `ARCHITECTURE.md`, `SECURITY.md`, `DECISIONS.md`, `TESTING.md`, `docs/`
+- Demo APK copy: `releases/GatherLens-debug.apk` (debug-signed, not for Play Store)
 
-```powershell
-# 1. Unzip Blink_GitHub_Repository.zip to a working folder, e.g. Desktop\BlinkCamera-git
-cd C:\Users\<you>\Desktop\BlinkCamera-git
+The old Supabase client, schema, Edge Function and Supabase-specific tests were removed; `DELETE_THESE.txt` lists the legacy paths that should not exist in the migrated tree. Supabase data is not migrated automatically.
 
-# 2. Initialize the repository (only if the folder has no .git yet)
-git init
-git branch -M main
-git add .
-git status                      # confirm no build/, .gradle/, local.properties or secrets
-git commit -m "Blink: live event camera prototype (INNOVART 2027)"
+## Excluded by `.gitignore`
 
-# 3. Create the GitHub repo and push (pick public or private)
-gh repo create blink-event-camera --public --source=. --remote=origin --push
-```
-
-If you prefer the GitHub website instead of `gh`:
-1. Create an empty repository at https://github.com/new (no README, no .gitignore, no license).
-2. Then:
-   ```powershell
-   git remote add origin https://github.com/<your-username>/blink-event-camera.git
-   git push -u origin main
-   ```
-
-## Option B — Upload through the GitHub website
-
-1. Unzip `Blink_GitHub_Repository.zip`.
-2. Create an empty repo at https://github.com/new.
-3. On the empty repo page click **uploading an existing file**.
-4. Drag the **contents** of the unzipped folder (not the folder itself). GitHub's web uploader handles the whole tree including `app/`, `gradle/`, `docs/`, `supabase/`.
-   - Upload limit is 100 files per drag-and-drop and 25 MB per file on the web UI. The repository has ~70 files and no file above 25 MB (the built APK under `app/build` is excluded; `gradle-wrapper.jar` is ~44 KB).
-   - If the drag-and-drop drops nested folders, use **GitHub Desktop** instead: File → Add local repository → select the unzipped folder → Publish repository.
-5. Commit message: `Blink: live event camera prototype (INNOVART 2027)`.
-
-## Repository contents checklist
-
-Included:
-- Android project (`app/`, `gradle/`, `gradlew`, `gradlew.bat`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`)
-- `app/src/main/...` Kotlin sources, resources, `AndroidManifest.xml`
-- `supabase/schema.sql`
-- `docs/` (SETUP, ARCHITECTURE, PRIVACY_AND_HONESTY, DEMO_SCRIPT, GITHUB_UPLOAD)
-- `README.md`, `.gitignore`, `app/proguard-rules.pro`
-
-Excluded automatically by `.gitignore`:
-- `local.properties` (contains your SDK path; add it after cloning, or let Android Studio create it)
-- `app/build/`, `build/`, `.gradle/`, `.idea/`, `*.iml`, `.kotlin/`, `captures/`
+- `local.properties` (SDK path and optional public backend build defaults; never commit secrets)
+- `app/build/`, `build/`, `.gradle/`, `.kotlin/`, `.idea/`, `*.iml`, `captures/`
+- `web-admin/node_modules/`, `web-admin/dist/`, `web-admin/.vercel/`
 - keystores (`*.jks`, `*.keystore`)
-- Any `SUPABASE_ANON_KEY` you placed in `local.properties` / env. **Never commit the Supabase `service_role` / secret key.**
+- `*.local`
 
-Before pushing, verify with:
+**Never commit:** database passwords, AWS access keys/secret keys, auth signing secrets, service-role keys or execution-role credentials. Only `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` (public client configuration) are embedded in builds or stored as GitHub Actions variables.
+
+## Push a change
+
 ```powershell
+cd C:\Users\JaswantTiwari\GatherLens_Dev
 git status --short
-git grep -n -i "service_role\|secret"   # should only appear in docs as warnings
+git add -A
+git commit -m "feat: Amplify-native backend, host approvals, moderation and cloud event delete"
+git push origin main
 ```
 
-## Suggested repository settings
+Verify before pushing that `git status` does not include `local.properties`, build output folders, secrets or keystores.
 
-- **Description:** `Live event camera — guests shoot, thumbnail-first direct-to-cloud upload, live gallery with realtime + polling fallback, encrypted offline queue. Kotlin + Compose + CameraX + Supabase.`
-- **Topics:** `android`, `kotlin`, `jetpack-compose`, `camerax`, `supabase`, `realtime`, `event-photography`, `offline-first`, `hackathon`, `innovart2027`
-- **About → Website:** optional demo video link.
-- Add a `LICENSE` file if you plan to open-source it (e.g. MIT or Apache-2.0) — not included by default so you can choose.
-- Add screenshots or a short GIF to `docs/screenshots/` after recording the demo (optional). Referencing them from `README.md` makes the repo much more compelling.
-- Recommended first release: tag `v0.1.0` and attach `app-debug.apk` to the GitHub Release (not committed to git). Debug APKs are signed with the debug key — fine for demo sharing, not Play Store.
+## GitHub Actions: APK build
+
+`.github/workflows/build-apk.yml` runs on push and manual dispatch:
+
+1. Checkout, JDK 17 setup, Android SDK setup.
+2. `./gradlew testDebugUnitTest assembleDebug`.
+3. Uploads `app/build/outputs/apk/debug/app-debug.apk` as artifact `GatherLens-debug-apk`.
+
+Add repository **Settings -> Secrets and variables -> Actions -> Variables**:
+
+| Variable | Where to get it |
+|---|---|
+| `AMPLIFY_BACKEND_URL` | Amplify deployment output (`aws amplifygen3 deployment get --env production --output json`) or backend console |
+| `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Same deployment output |
+
+A Git push alone does not create an Amplify backend or add one to the app; deploy separately as described in [`../AMPLIFY_SETUP.md`](../AMPLIFY_SETUP.md).
+
+## Amplify Hosting
+
+The root `amplify.jsonc` configures static hosting for the web admin:
+
+- install: `cd web-admin && npm ci`
+- build: `cd web-admin && npm run build`
+- output: `web-admin/dist`
+- fallback: `/index.html`
+
+Confirm the Amplify app name in `amplify.jsonc` (`"name": "gatherlens"`) matches your Amplify app. The previously reported production deployment `o23bu8h5z3` failed; build logs were not accessible from this workspace, so check the Amplify console for the exact failure and redeploy.
 
 ## Sharing the APK separately
 
-The debug build used for demos is produced at `app/build/outputs/apk/debug/app-debug.apk`. Attach it to a GitHub Release or share the file directly; testers must enable "Install unknown apps" for their file manager. Release builds need your own signing keystore (`keystore.properties`, never committed).
+Attach `app/build/outputs/apk/debug/app-debug.apk` (or `releases/GatherLens-debug.apk`) to a GitHub Release or share directly. Testers must allow "Install unknown apps" for their file manager. Release builds need your own signing keystore configured locally and never committed.
+
+## Suggested repository metadata
+
+- **Description:** `GatherLens: private event camera with host approval queues, moderation, encrypted offline uploads and permanent cloud event delete. Kotlin/Compose + React admin + AWS Amplify-native backend.`
+- **Topics:** `android`, `kotlin`, `jetpack-compose`, `camerax`, `amplify`, `postgres`, `rls`, `event-photography`, `offline-first`
+- Add a `LICENSE` if you plan to open-source.

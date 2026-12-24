@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, Maximize2, QrCode, X } from 'lucide-react';
-import { buildInviteUri } from '../lib/supabase';
+import { buildInviteUri } from '../lib/amplify';
 
 interface QrCardProps {
   eventName: string;
   joinToken: string;
-  supabaseUrl: string;
-  supabaseAnonKey: string;
+  backendUrl: string;
+  backendKey: string;
 }
 
-export function QrCard({ eventName, joinToken, supabaseUrl, supabaseAnonKey }: QrCardProps) {
+export function QrCard({ eventName, joinToken, backendUrl, backendKey }: QrCardProps) {
   const [dataUrl, setDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const timerRef = useRef<number | null>(null);
 
-  const inviteUri = buildInviteUri(joinToken, supabaseUrl, supabaseAnonKey);
+  const inviteUri = buildInviteUri(joinToken, backendUrl, backendKey);
 
   useEffect(() => {
     let active = true;
@@ -94,7 +94,7 @@ export function QrCard({ eventName, joinToken, supabaseUrl, supabaseAnonKey }: Q
           <div>
             <h3 style={{ margin: 0, fontSize: 18 }}>Guest Invite QR Code</h3>
             <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-lo)', lineHeight: 1.5 }}>
-              Guests scan this in the GatherLens app and enter only their display name. Supabase URL and anon key are embedded automatically.
+              Guests scan this in the GatherLens app and enter only their display name. Backend URL and publishable key are embedded automatically.
             </p>
           </div>
 
@@ -142,7 +142,7 @@ export function QrCard({ eventName, joinToken, supabaseUrl, supabaseAnonKey }: Q
               {dataUrl && <img src={dataUrl} alt="Fullscreen Event QR" style={{ width: '100%', display: 'block' }} />}
             </div>
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-lo)' }}>
-              Open GatherLens → Join Event → Scan QR. No Supabase setup needed on guest phones.
+              Open GatherLens → Join Event → Scan QR. No backend setup needed on guest phones.
             </p>
           </div>
         </div>

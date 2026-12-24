@@ -64,8 +64,6 @@ import com.gatherlens.app.data.local.EventEntity
 import com.gatherlens.app.data.local.PhotoEntity
 import com.gatherlens.app.data.local.PhotoStatus
 import com.gatherlens.app.data.remote.MomentDto
-import com.gatherlens.app.data.remote.RealtimeSession
-import com.gatherlens.app.data.remote.RealtimeState
 import com.gatherlens.app.ui.ThumbModelCache
 import com.gatherlens.app.ui.components.GatherLensTopBar
 import com.gatherlens.app.ui.components.ChoiceChip
@@ -109,9 +107,6 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
         .map { ev -> ev?.let { decodeMoments(container.json, it.momentsJson) } ?: emptyList() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val realtime = MutableStateFlow(RealtimeState.DISCONNECTED)
-    val liveState: StateFlow<RealtimeState> = realtime.asStateFlow()
-
     private val _selectedContributor = MutableStateFlow<String?>(null)
     val selectedContributor: StateFlow<String?> = _selectedContributor.asStateFlow()
     private val _selectedMoment = MutableStateFlow<String?>(null)
@@ -146,8 +141,6 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
 
-    private var session: RealtimeSession? = null
-
     init {
         viewModelScope.launch {
             gallery.collect { thumbs.sync(it) }
@@ -155,17 +148,6 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
         viewModelScope.launch {
             container.events.syncEvent(eventId)
             container.photos.refresh(eventId)
-            val backend = container.backend()
-            if (backend != null) {
-                val s = container.realtime.open(backend, eventId)
-                session = s
-                launch { s.status.collect { realtime.value = it } }
-                launch {
-                    s.photos.collect {
-                        container.photos.refresh(eventId)
-                    }
-                }
-            }
         }
         viewModelScope.launch {
             var tick = 0
@@ -222,11 +204,6 @@ class GalleryViewModel(private val container: AppContainer, private val eventId:
         }
     }
 
-    override fun onCleared() {
-        session?.close()
-        super.onCleared()
-    }
-
     companion object {
         const val NO_MOMENT = "__none"
         const val SORT_LATEST = "latest"
@@ -245,7 +222,6 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
     val selectedContributor by vm.selectedContributor.collectAsStateWithLifecycle()
     val selectedMoment by vm.selectedMoment.collectAsStateWithLifecycle()
     val sortOption by vm.sortOption.collectAsStateWithLifecycle()
-    val liveState by vm.liveState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedPhoto by remember { mutableStateOf<PhotoEntity?>(null) }
@@ -269,11 +245,6 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                     }
                 }
             )
-            val (liveLabel, liveColor) = when (liveState) {
-                RealtimeState.CONNECTED -> "Live - Realtime" to LiveGreen
-                RealtimeState.CONNECTING -> "Connecting - polling 4s" to Teal
-                RealtimeState.DISCONNECTED -> "Offline - polling 4s" to TextLo
-            }
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -281,7 +252,7 @@ fun GalleryScreen(vm: GalleryViewModel, onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 item(key = "live-state") {
-                    Pill(text = liveLabel, color = liveColor)
+                    Pill(text = "Updates every 4s", color = LiveGreen)
                 }
                 item(key = "sort-latest") {
                     ChoiceChip(

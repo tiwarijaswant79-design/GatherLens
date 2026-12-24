@@ -13,7 +13,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.gatherlens.app.AppContainer
+import com.gatherlens.app.ui.screens.AccountCard
 import com.gatherlens.app.ui.screens.AdminScreen
+import com.gatherlens.app.ui.screens.ApprovalsSection
+import com.gatherlens.app.ui.screens.AuthScreen
 import com.gatherlens.app.ui.screens.AdminViewModel
 import com.gatherlens.app.ui.screens.CameraScreen
 import com.gatherlens.app.ui.screens.CameraViewModel
@@ -45,6 +48,11 @@ private val eventArg = listOf(navArgument("eventId") { type = NavType.StringType
 
 @Composable
 fun GatherLensNavHost(container: AppContainer, initialInvite: String? = null) {
+    val signedIn by container.session.signedIn.collectAsStateWithLifecycle()
+    if (!signedIn) {
+        AuthScreen(container)
+        return
+    }
     val nav = rememberNavController()
     val startDestination = if (initialInvite.isNullOrBlank()) ROUTE_HOME else ROUTE_JOIN
 
@@ -97,7 +105,7 @@ fun GatherLensNavHost(container: AppContainer, initialInvite: String? = null) {
             val vm: SettingsViewModel = viewModel(
                 factory = viewModelFactory { initializer<SettingsViewModel> { SettingsViewModel(container) } }
             )
-            SettingsScreen(vm = vm, onBack = { nav.popBackStack() })
+            SettingsScreen(vm = vm, onBack = { nav.popBackStack() }, account = { AccountCard(container) })
         }
 
         composable(ROUTE_EVENT, arguments = eventArg) { entry ->
@@ -148,7 +156,14 @@ fun GatherLensNavHost(container: AppContainer, initialInvite: String? = null) {
                     initializer<AdminViewModel> { AdminViewModel(container, eventId) }
                 }
             )
-            AdminScreen(vm = vm, onBack = { nav.popBackStack() })
+            AdminScreen(vm = vm, onBack = { nav.popBackStack() }, approvals = { ev ->
+                ApprovalsSection(
+                    container = container,
+                    eventId = eventId,
+                    canDeleteCloud = ev.myRole == "host",
+                    onDeleted = { nav.popBackStack(ROUTE_HOME, inclusive = false) }
+                )
+            })
         }
     }
 }

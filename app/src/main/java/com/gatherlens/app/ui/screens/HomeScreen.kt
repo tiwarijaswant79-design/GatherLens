@@ -1,6 +1,5 @@
 package com.gatherlens.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,8 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -43,13 +42,10 @@ import com.gatherlens.app.AppContainer
 import com.gatherlens.app.data.local.EventEntity
 import com.gatherlens.app.ui.components.EmptyState
 import com.gatherlens.app.ui.components.GatherLensCard
-import com.gatherlens.app.ui.components.InfoNote
 import com.gatherlens.app.ui.components.Pill
-import com.gatherlens.app.ui.components.PrimaryButton
 import com.gatherlens.app.ui.components.SecondaryButton
 import com.gatherlens.app.ui.components.SectionTitle
 import com.gatherlens.app.ui.theme.Amber
-import com.gatherlens.app.ui.theme.AmberDeep
 import com.gatherlens.app.ui.theme.Ink
 import com.gatherlens.app.ui.theme.LiveGreen
 import com.gatherlens.app.ui.theme.Surface2
@@ -83,92 +79,35 @@ fun HomeScreen(
         ) {
             Spacer(Modifier.height(14.dp))
 
-            // Brand header with a warm gradient monogram and a settings shortcut.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(listOf(Amber, AmberDeep))),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Outlined.CameraAlt,
-                        contentDescription = null,
-                        tint = Ink,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        "GatherLens",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TextHi
-                    )
-                    Text("Live event camera", style = MaterialTheme.typography.bodySmall, color = TextLo)
+                    Text("GatherLens", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TextHi)
+                    Text("Your shared event camera", style = MaterialTheme.typography.bodySmall, color = TextLo)
                 }
-                Surface(
-                    onClick = onSettings,
-                    shape = RoundedCornerShape(50),
-                    color = Surface2,
-                    contentColor = TextHi,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
-                ) {
-                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.Settings,
-                            contentDescription = "Settings",
-                            tint = TextHi,
-                            modifier = Modifier.size(21.dp)
-                        )
+                Surface(onClick = onSettings, shape = RoundedCornerShape(50), color = Surface2) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = TextHi)
                     }
                 }
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
 
-            // Hero card: dark glass surface with an amber-to-teal tinted wash.
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Surface2,
-                contentColor = TextHi,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Amber.copy(alpha = 0.18f),
-                                    Teal.copy(alpha = 0.06f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                ) {
-                    Column(Modifier.padding(20.dp)) {
-                        Pill(text = "LIVE GALLERY", color = Amber)
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            "Every guest's shot, one live gallery.",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextHi
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Create an event, share the QR code, and watch photos appear as they are taken - credited to each guest. No accounts needed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextLo
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        PrimaryButton(text = "Create event", onClick = onCreate, icon = Icons.Outlined.Add)
-                        Spacer(Modifier.height(10.dp))
-                        SecondaryButton(text = "Join with QR or code", onClick = onJoin, icon = Icons.Outlined.QrCodeScanner)
+            // Hero: a clay block with a sage base, like a mounted photo print.
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 56.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 56.dp))) {
+                Column(Modifier.fillMaxWidth().background(Amber).padding(24.dp)) {
+                    Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = TextHi, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.height(20.dp))
+                    Text("Everyone shoots.\nOne album.", style = MaterialTheme.typography.displaySmall, color = TextHi)
+                }
+                Column(Modifier.fillMaxWidth().background(Teal).padding(20.dp)) {
+                    Surface(
+                        onClick = onCreate, shape = RoundedCornerShape(50), color = TextHi, contentColor = Surface2
+                    ) {
+                        Text("Create an event", Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
                     }
+                    Spacer(Modifier.height(10.dp))
+                    SecondaryButton(text = "Join with QR or code", onClick = onJoin, icon = Icons.Outlined.QrCodeScanner, iconTint = TextHi)
                 }
             }
 
@@ -177,7 +116,7 @@ fun HomeScreen(
                 text = "Your events",
                 trailing = {
                     if (events.isNotEmpty()) {
-                        Pill(text = "${events.size}", color = Teal)
+                        Pill(text = "${events.size}", color = LiveGreen)
                     }
                 }
             )
@@ -198,7 +137,7 @@ fun HomeScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(Amber.copy(alpha = 0.28f), AmberDeep.copy(alpha = 0.12f))
+                                            listOf(Amber, Teal)
                                         )
                                     ),
                                 contentAlignment = Alignment.Center
@@ -206,7 +145,7 @@ fun HomeScreen(
                                 Icon(
                                     Icons.Outlined.Event,
                                     contentDescription = null,
-                                    tint = Amber,
+                                    tint = TextHi,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -250,11 +189,6 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            InfoNote(
-                "Prototype notes: no accounts or passwords. Photos are kept in cloud storage only after upload + metadata commit is confirmed; " +
-                    "pending shots stay encrypted on your phone. GatherLens does not claim unlimited storage or zero RAM usage."
-            )
             Spacer(Modifier.height(24.dp))
         }
     }

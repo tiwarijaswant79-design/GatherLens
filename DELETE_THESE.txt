@@ -1,0 +1,8 @@
+supabase/
+web-admin/vercel.json
+web-admin/src/lib/supabase.ts
+releases/GatherLens-debug.apk
+app/src/main/java/com/gatherlens/app/data/remote/SupabaseBackend.kt
+app/src/main/java/com/gatherlens/app/data/remote/RealtimeClient.kt
+app/src/test/java/com/gatherlens/app/data/remote/SupabaseBackendTest.kt
+app/src/test/java/com/gatherlens/app/data/remote/RealtimeProtocolTest.kt

@@ -7,15 +7,15 @@
     <!-- Aperture ring -->
     <path
         android:pathData="M54,30 a24,24 0 1,0 0.01,0"
-        android:strokeColor="#FFB454"
+        android:strokeColor="#3A2C27"
         android:strokeWidth="6"
         android:fillColor="#00000000" />
     <!-- Lens dot -->
     <path
         android:pathData="M54,46 a8,8 0 1,0 0.01,0"
-        android:fillColor="#FFB454" />
+        android:fillColor="#3A2C27" />
     <!-- Flash spark -->
     <path
         android:pathData="M70,32 L72,38 L78,40 L72,42 L70,48 L68,42 L62,40 L68,38 Z"
-        android:fillColor="#5EEAD4" />
+        android:fillColor="#A4B399" />
 </vector>

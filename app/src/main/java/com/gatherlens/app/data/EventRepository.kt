@@ -12,7 +12,8 @@ import com.gatherlens.app.data.remote.EventDto
 import com.gatherlens.app.data.remote.JoinEventResult
 import com.gatherlens.app.data.remote.MemberDto
 import com.gatherlens.app.data.remote.MomentDto
-import com.gatherlens.app.data.remote.SupabaseBackend
+import com.gatherlens.app.data.remote.AmplifyBackend
+import com.gatherlens.app.data.remote.normalizeBackendUrl
 import com.gatherlens.app.util.joinTokenFromQr
 import com.gatherlens.app.util.parseInviteQr
 import com.gatherlens.app.util.parseIsoMillis
@@ -35,6 +36,12 @@ fun MemberDto.toEntity(): MemberEntity = MemberEntity(
 fun decodeMoments(json: Json, momentsJson: String): List<MomentDto> =
     runCatching { json.decodeFromString<List<MomentDto>>(momentsJson) }.getOrDefault(emptyList())
 
+/** Result of asking to join: a pending guest is not given a local event until the host approves them. */
+data class JoinOutcome(
+    val event: EventEntity,
+    val memberStatus: String
+)
+
 class EventRepository(
     private val eventDao: EventDao,
     private val memberDao: MemberDao,
@@ -42,7 +49,7 @@ class EventRepository(
     private val jobDao: UploadJobDao,
     private val settings: SettingsStore,
     private val json: Json,
-    private val backendProvider: suspend () -> SupabaseBackend?
+    private val backendProvider: suspend () -> AmplifyBackend?
 ) {
     fun observeEvents(): Flow<List<EventEntity>> = eventDao.observeAll()
     fun observeEvent(id: String): Flow<EventEntity?> = eventDao.observeById(id)
@@ -59,7 +66,7 @@ class EventRepository(
         moments: List<String>
     ): Result<EventEntity> = runCatching {
         val backend = backendProvider()
-            ?: throw IllegalStateException("Backend not configured. Open Settings and add your Supabase URL and anon key.")
+            ?: throw IllegalStateException("Backend not configured. Open Settings and add your backend URL and publishable key.")
         val deviceId = settings.ensureDeviceId()
         val result = backend.createEvent(
             name = name.trim(),
@@ -95,13 +102,15 @@ class EventRepository(
         entity
     }
 
-    suspend fun joinEvent(rawToken: String, displayName: String): Result<EventEntity> = runCatching {
+    suspend fun joinEvent(rawToken: String, displayName: String): Result<JoinOutcome> = runCatching {
         val invite = parseInviteQr(rawToken)
         if (invite.hasBackend) {
-            settings.saveBackend(invite.supabaseUrl!!, invite.supabaseAnonKey!!)
+            val cleanUrl = normalizeBackendUrl(invite.backendUrl!!)
+                ?: throw IllegalArgumentException("That invite QR does not contain a valid https backend URL.")
+            settings.saveBackend(cleanUrl, invite.backendKey!!)
         }
         val backend = backendProvider()
-            ?: throw IllegalStateException("Backend not configured. Scan the host's QR code or open Settings to add your Supabase URL and anon key.")
+            ?: throw IllegalStateException("Backend not configured. Scan the host's QR code or open Settings to add your backend URL and publishable key.")
         val token = invite.token
         if (token.length < 6) throw IllegalArgumentException("That does not look like a valid GatherLens invite QR or token.")
         val name = displayName.trim()
@@ -126,35 +135,50 @@ class EventRepository(
             createdAt = parseIsoMillis(event.createdAt) ?: System.currentTimeMillis(),
             syncedAt = System.currentTimeMillis()
         )
-        eventDao.upsert(entity)
-        memberDao.upsertAll(listOf(result.member.toEntity()))
-        entity
+        // Pending guests stay out of the local event list entirely. Re-checking join
+        // returns the updated member status; only an active membership is persisted.
+        if (result.member.status == "active") {
+            eventDao.upsert(entity)
+            memberDao.upsertAll(listOf(result.member.toEntity()))
+        }
+        JoinOutcome(entity, result.member.status)
     }
 
     /** Pulls event policy/status, members and moments for an existing local event. */
     suspend fun syncEvent(eventId: String): Result<Unit> = runCatching {
-        val backend = backendProvider() ?: return@runCatching
         val local = eventDao.getById(eventId) ?: return@runCatching
-        val remote: EventDto? = backend.fetchEvent(eventId)
-        val members = runCatching { backend.fetchMembers(eventId) }.getOrDefault(emptyList())
-        val moments = runCatching { backend.fetchMoments(eventId) }.getOrDefault(emptyList())
-        if (remote != null) {
-            eventDao.upsert(
-                local.copy(
-                    name = remote.name,
-                    joinToken = remote.joinToken.ifBlank { local.joinToken },
-                    startAt = parseIsoMillis(remote.startAt) ?: local.startAt,
-                    endAt = parseIsoMillis(remote.endAt) ?: local.endAt,
-                    retentionDays = remote.retentionDays,
-                    downloadPolicy = remote.downloadPolicy,
-                    aiOptIn = remote.aiOptIn,
-                    status = remote.status,
-                    hostName = remote.hostName ?: local.hostName,
-                    momentsJson = if (moments.isNotEmpty()) json.encodeToString(moments) else local.momentsJson,
-                    syncedAt = System.currentTimeMillis()
-                )
-            )
+        val backend = backendProvider() ?: return@runCatching
+        val remote: EventDto = backend.fetchEvent(eventId) ?: run {
+            // The server no longer exposes this event. If no member row comes back
+            // either, the host permanently deleted the cloud event, so clear the
+            // cached local event, photos, members and queued jobs too.
+            val members = backend.fetchMembers(eventId)
+            if (members.isEmpty()) {
+                deleteLocalEvent(eventId)
+            } else {
+                // This guest was removed or declined: keep the blocked local state
+                // but record the authoritative member status.
+                memberDao.upsertAll(members.map { it.toEntity() })
+            }
+            return@runCatching
         }
+        val members = backend.fetchMembers(eventId)
+        val moments = runCatching { backend.fetchMoments(eventId) }.getOrDefault(emptyList())
+        eventDao.upsert(
+            local.copy(
+                name = remote.name,
+                joinToken = remote.joinToken.ifBlank { local.joinToken },
+                startAt = parseIsoMillis(remote.startAt) ?: local.startAt,
+                endAt = parseIsoMillis(remote.endAt) ?: local.endAt,
+                retentionDays = remote.retentionDays,
+                downloadPolicy = remote.downloadPolicy,
+                aiOptIn = remote.aiOptIn,
+                status = remote.status,
+                hostName = remote.hostName ?: local.hostName,
+                momentsJson = if (moments.isNotEmpty()) json.encodeToString(moments) else local.momentsJson,
+                syncedAt = System.currentTimeMillis()
+            )
+        )
         if (members.isNotEmpty()) memberDao.upsertAll(members.map { it.toEntity() })
     }
 
@@ -167,7 +191,7 @@ class EventRepository(
     ): Result<EventEntity> = runCatching {
         val backend = backendProvider()
             ?: throw IllegalStateException("Backend not configured.")
-        val dto = backend.updatePolicy(actorMemberId, eventId, retentionDays, downloadPolicy, aiOptIn)
+        val dto = backend.updatePolicy(eventId, retentionDays, downloadPolicy, aiOptIn)
         val local = eventDao.getById(eventId) ?: throw IllegalStateException("Event not found locally.")
         val updated = local.copy(
             retentionDays = dto.retentionDays,

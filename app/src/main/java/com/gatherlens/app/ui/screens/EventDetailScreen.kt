@@ -130,7 +130,7 @@ class EventDetailViewModel(private val container: AppContainer, private val even
             if (backend == null) {
                 notConfigured = true
                 syncing = false
-                if (!silent) _messages.tryEmit("Backend not configured. Add Supabase URL and anon key in Settings.")
+                if (!silent) _messages.tryEmit("Backend not configured. Add backend URL and publishable key in Settings.")
                 return@launch
             }
             notConfigured = false
@@ -182,10 +182,16 @@ fun EventDetailScreen(
         if (ev == null) {
             Column(Modifier.fillMaxSize().padding(padding)) {
                 GatherLensTopBar(title = "Event", onBack = onBack)
-                Text("Loading event...", modifier = Modifier.padding(20.dp), color = TextLo)
+                InfoNote(
+                    "This event is no longer available on this phone. It may have been deleted from the cloud by the host.",
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
             }
             return@Scaffold
         }
+        val myMembership = members.firstOrNull { it.id == ev.myMemberId }
+        val memberPending = myMembership?.status == "pending"
+        val memberActive = myMembership?.status == "active"
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -208,7 +214,14 @@ fun EventDetailScreen(
             )
             Column(Modifier.padding(horizontal = 20.dp)) {
                 ErrorBanner(
-                    message = if (vm.notConfigured) "Backend not configured. Add your Supabase URL and anon key in Settings to sync and upload." else null,
+                    message = when {
+                        memberPending -> "Waiting for the host to approve you before you can shoot or upload."
+                        ev.status == "active" && !memberActive -> "You are not an active member of this event."
+                        else -> null
+                    }
+                )
+                ErrorBanner(
+                    message = if (vm.notConfigured) "Backend not configured. Add your backend URL and publishable key in Settings to sync and upload." else null,
                     onDismiss = null
                 )
                 if (vm.notConfigured) {
@@ -243,15 +256,15 @@ fun EventDetailScreen(
                     Text("Invite guests", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Guests scan this once in GatherLens (or type the code). No account or app store install needed for the prototype build.",
+                        "Guests scan this once in GatherLens (or type the code). Each guest signs in once.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextLo
                     )
                     Spacer(Modifier.height(14.dp))
                     val inviteUri = buildInviteUri(
                         token = ev.joinToken,
-                        supabaseUrl = backendConfig?.url,
-                        supabaseAnonKey = backendConfig?.anonKey
+                        backendUrl = backendConfig?.url,
+                        backendKey = backendConfig?.anonKey
                     )
                     QrCodeImage(
                         content = inviteUri,
@@ -299,16 +312,30 @@ fun EventDetailScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                if (ev.status == "active") {
+                if (ev.status == "active" && memberActive) {
                     PrimaryButton(text = "Open camera", onClick = onOpenCamera, icon = Icons.Outlined.CameraAlt)
-                } else {
-                    InfoNote("This event is closed. New shots are blocked, but confirmed photos remain in the live gallery.")
-                }
-                Spacer(Modifier.height(8.dp))
-                SecondaryButton(text = "Live gallery", onClick = onOpenGallery, icon = Icons.Outlined.PhotoLibrary)
-                if (ev.myRole == "host" || ev.myRole == "co-host") {
+                } else if (ev.status == "active" && memberPending) {
+                    InfoNote(
+                        "Your join request is with the host. You can shoot and upload as soon as they approve you in their dashboard."
+                    )
                     Spacer(Modifier.height(8.dp))
-                    SecondaryButton(text = "Host dashboard", onClick = onOpenAdmin, icon = Icons.Outlined.AdminPanelSettings)
+                    SecondaryButton(
+                        text = "Check approval status",
+                        onClick = { vm.refresh() },
+                        icon = Icons.Outlined.Refresh
+                    )
+                } else if (ev.status != "active") {
+                    InfoNote("This event is closed. New shots are blocked, but confirmed photos remain in the live gallery.")
+                } else {
+                    InfoNote("You are not an active member of this event, so new shots are blocked.")
+                }
+                if (memberActive) {
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton(text = "Live gallery", onClick = onOpenGallery, icon = Icons.Outlined.PhotoLibrary)
+                    if (ev.myRole == "host" || ev.myRole == "co-host") {
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton(text = "Host dashboard", onClick = onOpenAdmin, icon = Icons.Outlined.AdminPanelSettings)
+                    }
                 }
 
                 if (pendingJobs.isNotEmpty()) {

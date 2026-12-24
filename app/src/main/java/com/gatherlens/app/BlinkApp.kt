@@ -11,8 +11,8 @@ import com.gatherlens.app.data.local.GatherLensDatabase
 import com.gatherlens.app.data.local.LocalVault
 import com.gatherlens.app.data.local.SettingsStore
 import com.gatherlens.app.data.remote.HttpFactory
-import com.gatherlens.app.data.remote.RealtimeClient
-import com.gatherlens.app.data.remote.SupabaseBackend
+import com.gatherlens.app.data.local.SessionStore
+import com.gatherlens.app.data.remote.AmplifyBackend
 import kotlinx.serialization.json.Json
 
 class AppContainer(context: Context) {
@@ -27,7 +27,7 @@ class AppContainer(context: Context) {
 
     val http = HttpFactory.build()
 
-    private val database = GatherLensDatabase.build(appContext)
+    val database = GatherLensDatabase.build(appContext)
     val eventDao = database.eventDao()
     val memberDao = database.memberDao()
     val photoDao = database.photoDao()
@@ -37,10 +37,10 @@ class AppContainer(context: Context) {
     val vault = LocalVault(appContext)
     val processor = PhotoProcessor()
     val scheduler = UploadScheduler(appContext)
-    val realtime = RealtimeClient(http, json)
+    val session = SessionStore(appContext)
 
-    val backendProvider: suspend () -> SupabaseBackend? = {
-        settings.backendConfig()?.let { SupabaseBackend(it, http, json) }
+    val backendProvider: suspend () -> AmplifyBackend? = {
+        settings.backendConfig()?.let { AmplifyBackend(it, http, json, session) }
     }
 
     val events = EventRepository(eventDao, memberDao, photoDao, jobDao, settings, json, backendProvider)
@@ -49,7 +49,7 @@ class AppContainer(context: Context) {
         appContext, eventDao, memberDao, photoDao, jobDao, settings, vault, processor, scheduler, backendProvider
     )
 
-    suspend fun backend(): SupabaseBackend? = backendProvider()
+    suspend fun backend(): AmplifyBackend? = backendProvider()
 }
 
 class GatherLensApp : Application() {

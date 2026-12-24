@@ -12,6 +12,7 @@ object PhotoStatus {
     const val NEEDS_ATTENTION = "NEEDS_ATTENTION"
     const val HIDDEN = "HIDDEN"
     const val REMOVED = "REMOVED"
+    const val AWAITING_APPROVAL = "AWAITING_APPROVAL"
 
     val PENDING = setOf(QUEUED, UPLOADING, UPLOADED)
     fun isPending(status: String): Boolean = status in PENDING

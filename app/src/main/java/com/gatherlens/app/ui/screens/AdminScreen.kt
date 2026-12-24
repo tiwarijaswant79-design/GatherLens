@@ -237,7 +237,7 @@ fun findDuplicateClusters(photos: List<PhotoEntity>): List<List<PhotoEntity>> {
 }
 
 @Composable
-fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
+fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit, approvals: @Composable (EventEntity) -> Unit = {}) {
     val event by vm.event.collectAsStateWithLifecycle()
     val members by vm.members.collectAsStateWithLifecycle()
     val photos by vm.photos.collectAsStateWithLifecycle()
@@ -341,6 +341,8 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = TextLo
                 )
+
+                approvals(ev)
 
                 // 2. Event policy
                 SectionTitle("Event policy")
@@ -540,7 +542,11 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                if (member.pendingCount > 0) {
+                                if (member.status == "pending") {
+                                    Pill(text = "Waiting for approval", color = Amber)
+                                } else if (member.status == "removed") {
+                                    Pill(text = "Removed", color = Danger)
+                                } else if (member.pendingCount > 0) {
                                     Pill(text = "${member.pendingCount} pending", color = Amber)
                                 } else {
                                     Pill(text = "Caught up", color = LiveGreen)
@@ -745,8 +751,7 @@ fun AdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
 
                 Spacer(Modifier.height(14.dp))
                 InfoNote(
-                    "Prototype honesty: retention/expiry are stored policies with simulated purge, and Supabase anon access is permissive in the bundled schema for a 5-day demo. " +
-                        "Add real auth and stricter RLS before using GatherLens at a private event."
+                    "Retention periods are stored settings; automatic purge is not built yet."
                 )
                 Spacer(Modifier.height(28.dp))
             }
@@ -797,7 +802,7 @@ private fun StatCard(
         shape = RoundedCornerShape(18.dp),
         color = Surface2,
         contentColor = TextHi,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
+        border = BorderStroke(1.dp, Color(0x99D6BC9F))
     ) {
         Column(Modifier.padding(16.dp)) {
             Box(
@@ -867,6 +872,12 @@ private fun auditLabel(action: String): String = when (action) {
     "join_event" -> "Guest joined"
     "commit_photo" -> "Photo committed"
     "moderate_photo" -> "Photo moderated"
+    "approve_photo" -> "Upload approved"
+    "reject_photo" -> "Upload rejected"
+    "approve_member" -> "Guest approved"
+    "reject_member" -> "Guest declined"
+    "remove_member" -> "Guest removed"
+    "set_approval_rules" -> "Approval rules updated"
     "update_event_policy" -> "Event policy updated"
     "sync_pending" -> "Pending count updated"
     else -> action.replace('_', ' ').replaceFirstChar { it.uppercase() }

@@ -31,7 +31,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.gatherlens.app.AppContainer
-import com.gatherlens.app.data.remote.normalizeSupabaseUrl
+import com.gatherlens.app.data.remote.normalizeBackendUrl
 import com.gatherlens.app.ui.components.GatherLensCard
 import com.gatherlens.app.ui.components.GatherLensTextField
 import com.gatherlens.app.ui.components.GatherLensTopBar
@@ -72,8 +72,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             val current = container.settings.current()
-            url = current.supabaseUrl
-            anonKey = current.supabaseAnonKey
+            url = current.backendUrl
+            anonKey = current.backendKey
             displayName = current.displayName
             keepOriginal = current.keepOriginal
             container.settings.ensureDeviceId()
@@ -85,14 +85,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val rawUrl = url.trim()
         val cleanKey = anonKey.trim()
         if (rawUrl.isEmpty() || cleanKey.isEmpty()) {
-            error = "Enter both the Supabase project URL and the anon/publishable key."
+            error = "Enter both the backend URL and publishable key."
             status = null
             return
         }
-        val cleanUrl = normalizeSupabaseUrl(rawUrl)
+        val cleanUrl = normalizeBackendUrl(rawUrl)
         if (cleanUrl == null) {
-            error = "Use the Supabase Project URL from Project Settings -> Data API " +
-                "(https://<project-ref>.supabase.co). Do not paste the dashboard URL or a full /rest/v1/... endpoint."
+            error = "Enter the https AMPLIFY_BACKEND_URL from your deployment."
             status = null
             return
         }
@@ -110,7 +109,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             }
             saving = false
             result.onSuccess {
-                status = "Connected to Supabase. Backend saved on this phone."
+                status = "Connected to Amplify. Backend saved on this phone."
                 container.uploads.retryAllPending()
             }.onFailure {
                 error = "Saved on this phone, but the connection test failed: ${it.message ?: "unknown error"}"
@@ -126,12 +125,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             status = null
             val backend = runCatching { container.backend() }.getOrNull()
             val result = if (backend == null) {
-                Result.failure<Unit>(IllegalStateException("Add and save your Supabase URL and anon key first."))
+                Result.failure<Unit>(IllegalStateException("Add and save your backend URL and publishable key first."))
             } else {
                 runCatching { backend.testConnection() }
             }
             testing = false
-            result.onSuccess { status = "Connection OK - Supabase responded." }
+            result.onSuccess { status = "Connection OK - Amplify responded." }
                 .onFailure { error = "Connection failed: ${it.message ?: "unknown error"}" }
         }
     }
@@ -159,7 +158,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 }
 
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, account: @Composable () -> Unit = {}) {
     val deviceId by vm.deviceId.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -180,26 +179,26 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             GatherLensTopBar(title = "Settings", subtitle = "Backend, profile & storage", onBack = onBack)
             Column(Modifier.padding(horizontal = 20.dp)) {
 
-                SectionTitle("Supabase backend")
+                account()
+
+                SectionTitle("AWS Amplify backend")
                 GatherLensCard {
                     GatherLensTextField(
                         value = vm.url,
                         onValueChange = { vm.url = it },
-                        label = "Project URL",
-                        placeholder = "https://your-project.supabase.co"
+                        label = "Backend URL",
+                        placeholder = "Backend URL from your deployment"
                     )
                     Spacer(Modifier.height(10.dp))
                     GatherLensTextField(
                         value = vm.anonKey,
                         onValueChange = { vm.anonKey = it },
-                        label = "Anon / publishable key",
-                        placeholder = "eyJhbGciOi..."
+                        label = "Publishable key",
+                        placeholder = "Publishable key value"
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Use the Project URL from Supabase -> Project Settings -> Data API (https://<project-ref>.supabase.co), not the dashboard URL. " +
-                            "Copy the anon / publishable key from the API Keys page - never the service-role or secret key. " +
-                            "The app talks to the bundled security-definer RPCs and the private Storage bucket (event-photos).",
+                        "Run aws amplifygen3 deployment get --output json and copy AMPLIFY_BACKEND_URL and AMPLIFY_BACKEND_PUBLISHABLE_KEY.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextLo
                     )
@@ -269,8 +268,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 InfoNote(
                     "- Zero-gallery default, not zero RAM - the camera still needs memory while a shot is processed.\n" +
                         "- Pending shots sit encrypted on this phone (Android Keystore AES-GCM) and are deleted after cloud confirmation. " +
-                        "Cloud copies rely on Supabase access controls; do not describe them as end-to-end encrypted.\n" +
-                        "- Storage is limited by your Supabase plan - GatherLens does not offer unlimited free storage.\n" +
+                        "Cloud copies rely on Amplify row-level security; do not describe them as end-to-end encrypted.\n" +
+                        "- Storage is limited by your Amplify plan - GatherLens does not offer unlimited free storage.\n" +
                         "- Uploads need a network; offline shots sync automatically via WorkManager when you reconnect.\n" +
                         "- AI grouping is metadata-only by day and moment (opt-in). Face/outfit grouping and natural-language search are roadmap mocks, not implemented.\n" +
                         "- Retention and event expiry fields are policy placeholders with a simulated purge in this prototype."

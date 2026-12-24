@@ -1,0 +1,24 @@
+{
+  // AWS Amplify Gen 3 app configuration for GatherLens.
+  // The static host build produces web-admin/dist; run it from the repo root.
+  // Keep `name` identical to the existing Amplify app name (the app that owns
+  // the GatherLens production environment). If your Amplify app has a
+  // different name, change it here before deploying.
+  "name": "gatherlens",
+
+  // Vite SPA lives in web-admin/. Amplify runs install + build from the repo
+  // root, so both commands change into that folder first.
+  "deploy": {
+    "install": "cd web-admin && npm ci",
+    "build": "cd web-admin && npm run build",
+    "output_directory": "web-admin/dist"
+  },
+
+  // Client-side routes fall back to the SPA shell.
+  "spa_fallback": "/index.html",
+
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}

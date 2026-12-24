@@ -7,31 +7,18 @@ import java.io.File
 
 /**
  * Resolves Coil models for gallery thumbnails: an existing local thumbnail file first
- * (pending shots on this phone), otherwise a short-lived signed URL for the cloud thumbnail.
+ * (pending shots on this phone), otherwise a cached copy of the cloud thumbnail.
  */
 class ThumbModelCache(private val photos: PhotoRepository) {
-    private class Entry(val model: Any, val signedAt: Long)
-
-    private val entries = mutableStateMapOf<String, Entry>()
+    private val entries = mutableStateMapOf<String, File>()
 
     suspend fun sync(list: List<PhotoEntity>) {
-        val now = System.currentTimeMillis()
         for (photo in list) {
-            val existing = entries[photo.id]
-            if (existing != null) {
-                val model = existing.model
-                if (model is File && model.exists() && model.length() > 0) continue
-                if (model is String && now - existing.signedAt < 45 * 60_000L) continue
-            }
-            val local = photos.localThumbFile(photo)
-            if (local != null) {
-                entries[photo.id] = Entry(local, 0L)
-                continue
-            }
-            val signed = photos.signedUrlFor(photo.thumbPath)
-            if (signed != null) entries[photo.id] = Entry(signed, now)
+            if (entries[photo.id]?.exists() == true) continue
+            val file = photos.localThumbFile(photo) ?: photos.cloudFile(photo.thumbPath)
+            if (file != null) entries[photo.id] = file
         }
     }
 
-    fun model(photoId: String): Any? = entries[photoId]?.model
+    fun model(photoId: String): Any? = entries[photoId]
 }

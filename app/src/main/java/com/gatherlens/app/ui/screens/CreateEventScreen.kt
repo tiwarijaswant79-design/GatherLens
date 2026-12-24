@@ -93,7 +93,7 @@ class CreateEventViewModel(private val container: AppContainer) : ViewModel() {
                 container.settings.saveDisplayName(host)
                 created = it
             }.onFailure {
-                error = it.message ?: "Could not create the event. Check your Supabase connection in Settings."
+                error = it.message ?: "Could not create the event. Check your backend connection in Settings."
             }
         }
     }

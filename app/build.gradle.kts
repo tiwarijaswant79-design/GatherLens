@@ -26,11 +26,11 @@ android {
         applicationId = "com.gatherlens.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         vectorDrawables { useSupportLibrary = true }
-        buildConfigField("String", "SUPABASE_URL", "\"${localProp("SUPABASE_URL")}\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localProp("SUPABASE_ANON_KEY")}\"")
+        buildConfigField("String", "AMPLIFY_BACKEND_URL", "\"${localProp("AMPLIFY_BACKEND_URL")}\"")
+        buildConfigField("String", "AMPLIFY_BACKEND_PUBLISHABLE_KEY", "\"${localProp("AMPLIFY_BACKEND_PUBLISHABLE_KEY")}\"")
     }
 
     buildTypes {

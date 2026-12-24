@@ -1,177 +1,138 @@
-# Architecture
+# GatherLens Architecture
 
-Blink is a single-module Android app (`:app`) with a hand-rolled MVVM layering and a thin Supabase REST/WebSocket client. No backend server of our own, no SDK bloat: PostgREST + Storage + Realtime are called with OkHttp + kotlinx.serialization.
+GatherLens is a single-module Android app (`:app`) plus a React/Vite web admin (`web-admin/`), both talking to an **AWS Amplify-native backend contract** defined in this repository:
+
+- **Auth:** Better Auth under `/auth` (email/password sign-up, sign-in, sign-out and token endpoint).
+- **Data/RPC API:** PostgREST-compatible endpoints under `/rest` backed by Postgres tables, RLS and `SECURITY DEFINER` RPCs.
+- **Migrations:** `migrations/20261224000000_gatherlens_init.sql` and the idempotent follow-up `migrations/20261224000001_approvals_followup.sql`.
+- **Hosting config:** root `amplify.jsonc` builds `web-admin/` and serves `web-admin/dist`.
+
+The previous Supabase client, schema, Edge Function and related tests were removed. Only the public backend URL and publishable key ship in clients.
+
+## High level
 
 ```
-┌────────────────────────────── Android app (Kotlin, Compose) ──────────────────────────────┐
-│  ui/screens/*  (Home, Create, Join, EventDetail, Camera, Gallery, Admin, Settings)          │
-│      │  collectAsStateWithLifecycle on Room-backed Flows + VM Compose state                │
-│      ▼                                                                                      │
-│  ViewModels (per destination, built with AppContainer)                                      │
-│      ▼                                                                                      │
-│  Repositories / engines                                                                     │
-│   EventRepository   PhotoRepository   UploadEngine                                          │
-│      │                    │                │                                               │
-│      ▼                    ▼                ▼                                               │
-│  Room (events, members, photos, upload_jobs)  ◄── single source of truth for the UI         │
-│  LocalVault (AES-256-GCM, Android Keystore)   SettingsStore (DataStore)                     │
-│      │                                                                                      │
-│      ▼                                                                                      │
-│  SupabaseBackend (PostgREST RPC + REST reads, signed Storage URLs)   RealtimeClient (WS)    │
-└──────────────────────────────────────────────┬─────────────────────────────────────────────┘
-                                               ▼ HTTPS / WSS
-                      Supabase: Postgres (RLS + security-definer RPCs) · Storage · Realtime
++----------------------------- Android (Kotlin / Compose) -----------------------------+
+|  AuthScreen -> Home -> EventDetail -> Camera -> Gallery / Admin approvals            |
+|                                                                                      |
+|  ViewModels -> Repositories / UploadEngine                                           |
+|     EventRepository   PhotoRepository   UploadEngine                                 |
+|            |                 |                 |                                     |
+|         Room DB      LocalVault (AES-GCM)    WorkManager queue                       |
+|            |                 |                 |                                     |
+|                  AmplifyBackend (OkHttp + kotlinx.serialization)                     |
+|                  |-- /auth/*   Better Auth email/password, session cookie, token     |
+|                  +-- /rest/*   PostgREST reads + security-definer RPCs               |
++-----------------------------------------|--------------------------------------------+
+                                          | HTTPS, publishable key + user token
++-----------------------------------------v--------------------------------------------+
+|  Amplify backend: Better Auth + Postgres/PostgREST-compatible data API (/rest)       |
+|  public.events / members / moments / photos / photo_files / audit_log                 |
+|  RLS + SECURITY DEFINER RPCs, identity from auth.uid()                               |
++-----------------------------------------^--------------------------------------------+
+                                          | same /auth + /rest contract from browser
++----------------------------- Web Admin (React / Vite / TS) --------------------------+
+|  sign in -> events, QR invite, approvals, moderation, policy, audit, delete event     |
++--------------------------------------------------------------------------------------+
 ```
 
-## Source map
+## Android source map
 
-| Package / file | Responsibility |
+| File | Responsibility |
 |---|---|
-| `BlinkApp.kt` | `AppContainer` manual DI: Json, OkHttp, Room DB/DAOs, DataStore, vault, processor, scheduler, realtime, repositories, `UploadEngine`; `backendProvider` builds a `SupabaseBackend` from saved settings |
-| `MainActivity.kt` | Edge-to-edge Compose host; calls `uploads.recoverPending()` on start |
-| `data/local/Models.kt` | Room entities + `PhotoStatus` constants (`QUEUED`, `UPLOADING`, `UPLOADED`, `CONFIRMED`, `NEEDS_ATTENTION`, `HIDDEN`, `REMOVED`) and `PENDING` set |
-| `data/local/Daos.kt` | Room DAOs: gallery queries exclude hidden/removed, moderated query returns them, pending job queries, status updates |
-| `data/local/BlinkDatabase.kt` | Room DB `blink.db`, version 1 |
-| `data/local/LocalVault.kt` | AES-256-GCM with a non-exportable Android Keystore key (`blink_vault_key`); files `filesDir/vault/<id>.full.enc` and `.thumb.enc`, format `[12-byte IV][ciphertext]` |
-| `data/local/SettingsStore.kt` | DataStore preferences: Supabase URL/key, display name, generated device UUID, keep-original toggle |
-| `data/remote/Dtos.kt` | `@Serializable` DTOs matching PostgREST JSON, `BackendException(code, message)` with `isTransient` |
-| `data/remote/SupabaseBackend.kt` | All network calls: 6 RPCs, filtered REST reads, signed upload/download URLs, upload PUT, byte download, connection test. Sends `apikey` + `Authorization: Bearer <anon>` on every request |
-| `data/remote/RealtimeClient.kt` | OkHttp WebSocket to `/realtime/v1/websocket`; `RealtimeProtocol` (pure, unit-tested) builds the `phx_join` for topic `realtime:event-<id>` with supabase-js-style config (`broadcast`/`presence` off, `postgres_changes` INSERT filter `event_id=eq.<id>`) and `access_token` = anon/publishable key. `RealtimeSession` reports CONNECTED only after a `phx_join` ok reply, drops to Connecting on `postgres_changes` system errors, enforces a 10 s join timeout, heartbeats every 25 s and reconnects (3 s) after a missed heartbeat ack, `phx_error`/`phx_close`, join rejection or subscription-id mismatch |
-| `data/EventRepository.kt` | `createEvent`, `joinEvent`, `syncEvent` (event/members/moments merge preserving local role/member id/token), `updatePolicy`, `fetchAudit` |
-| `data/PhotoRepository.kt` | `refresh` (pull remote photos, merge into Room; cleans local pending copies if server already confirmed), signed display URLs, `resolveDisplayModel`, `moderate`, report pending count, download policy + MediaStore save |
-| `data/UploadEngine.kt` | Enqueue captured shot, recover pending jobs, process queue (`processAllPending`/`processOne`), retries, background scheduler hooks |
-| `data/UploadWorker.kt` / `UploadScheduler.kt` | CoroutineWorker + WorkManager unique work `blink-upload-queue`, network-connected constraint, exponential backoff (10s base) |
-| `data/PhotoProcessor.kt` | EXIF orientation/mirror → downsample to ≤3000px, JPEG 92 full, 512px JPEG 82 thumbnail, SHA-256 hex, 64-bit dHash pHash (16 hex), Hamming helper |
-| `data/MediaExporter.kt` | Save requested JPEG to `Pictures/Blink` via MediaStore (API 29+) or legacy path + media scanner |
-| `util/Time.kt` | ISO ↔ millis, date/time/relative formatters, byte formatter, `joinTokenFromQr` |
-| `ui/AppNav.kt` | Navigation Compose graph and route constants |
-| `ui/components/Common.kt` | Design-system composables: cards, pills, status badges, avatars, fields, buttons, QR renderer (ZXing), date picker field |
-| `ui/QrScanner.kt` | CameraX PreviewView + ImageAnalysis + ML Kit barcode scanner (QR only), permission handling |
-| `ui/ThumbCache.kt` | Caches signed thumbnail URLs (45 min) / local thumbnail files for Coil |
-| `ui/theme/Theme.kt` | Dark-first palette (ink surfaces, amber shutter accent, teal/live green) |
-| `ui/screens/*` | Screens + their ViewModels |
+| `BlinkApp.kt` | `AppContainer`: Room DB/DAOs, DataStore, `SessionStore`, LocalVault, PhotoProcessor, UploadScheduler, `AmplifyBackend` provider, repositories, UploadEngine. |
+| `data/remote/AmplifyBackend.kt` | Auth calls (`signUp`, `signIn`, `signOut`, `/auth/token`), cookie/token handling, bearer refresh on 401, RPC wrappers, REST reads, `photo_files` upload/download, `normalizeBackendUrl`. |
+| `data/remote/Dtos.kt` | Serializable DTOs mirroring SQL rows/RPC payloads; `BackendException(code, message)` with transient classification. |
+| `data/local/Models.kt` | Room entities: events, members, photos, upload jobs. `PhotoStatus` includes `AWAITING_APPROVAL`. |
+| `data/local/Daos.kt` | Queries. Gallery queries exclude `REMOVED`, `HIDDEN`, `AWAITING_APPROVAL`; pending status sets. |
+| `data/local/SessionStore.kt` | App-private SharedPreferences: session cookie bound to base URL, email, signed-in flow; short-lived API token in memory only. |
+| `data/local/LocalVault.kt` | Android Keystore AES-256-GCM encrypted temporary local copies of captured JPEGs/thumbnails. |
+| `data/local/SettingsStore.kt` | Backend URL/key defaults from BuildConfig, runtime overrides, display name, generated device UUID, keep-original toggle. |
+| `data/EventRepository.kt` | Create/join/sync/update policy/audit/local delete. `joinEvent` returns `JoinOutcome`; pending joins are not persisted as local events, only `active` membership saves the event. `syncEvent` clears cached local rows when the cloud event is gone. |
+| `data/PhotoRepository.kt` | Refresh/merge remote photos into Room (`pending` -> `AWAITING_APPROVAL`), cloud file cache/download, moderation. |
+| `data/UploadEngine.kt` | Encrypted enqueue with active-member guard; WorkManager processing; membership/event re-check; idempotent upload and `commit_photo`; maps committed `pending` to `AWAITING_APPROVAL`; retries/needs-attention. |
+| `data/PhotoProcessor.kt` | EXIF orientation, downscale/compress, 512px thumbnail, SHA-256, 64-bit dHash, Hamming distance. |
+| `ui/screens/AuthScreen.kt` | Amplify email/password sign-in/create-account; account card with sign-out and local-table clear. |
+| `ui/screens/HomeScreen.kt` | Event list, create/join actions, settings entry. |
+| `ui/screens/JoinScreen.kt` | QR scanner/input, display name, pending waiting UI with 4 s poll or manual check, removed/declined error returns to form. |
+| `ui/screens/EventDetailScreen.kt` | Event info, QR/share, member-aware camera/gallery/admin gates, pending jobs, my shots status, people, "Event unavailable" state when deleted remotely. |
+| `ui/screens/CameraScreen.kt` | CameraX preview/capture; active-member and active-event and connectivity gating; blocks capture/queue unless active. |
+| `ui/screens/GalleryScreen.kt` | Approved gallery, filters/sorts, viewer, downloads, remove-own. Polls every 4 s. |
+| `ui/screens/ApprovalsSection.kt` | Host/co-host approval queue: rule toggles, pending members by display name, pending upload thumbnails with Approve/Reject, removed guests Re-approve, creator-only cloud delete confirmation. Polls every 5 s. |
+| `ui/screens/AdminScreen.kt` | Host dashboard policy, moderation, duplicate review, local-only removal, audit; embeds `ApprovalsSection`. |
+| `ui/AppNav.kt` | Auth gate and Compose navigation routes. |
 
-## Local data model (Room)
+## Web admin source map
 
-| Table | Key columns |
+- `web-admin/src/lib/amplify.ts`: `AmplifyAdminClient` - sign in/out with credentials, token refresh, REST/RPC wrappers, typed DTOs (`EventDto`, `MemberDto`, `PhotoDto`, `AuditDto`), invite URI builder, moderation/member-action types.
+- `web-admin/src/App.tsx`: auth/config screen, event list, QR, approval queue metrics, members table (Approve/Reject/Remove/Re-approve), approval rule switches, policy controls, audit, creator-only cloud delete confirmation modal, polling. The signed-in user id is persisted with the saved backend config so host permission survives reload; sign-out calls the backend and clears local config.
+- `web-admin/src/components/PhotoGrid.tsx`: pending badge, Approve/Reject pending uploads, Hide/Restore/Remove moderation, busy state, thumbnails via `/rest/photo_files`.
+- `web-admin/src/components/QrCard.tsx`, `CreateEventModal.tsx`: invite QR and event creation.
+- `web-admin/vite.config.ts`: defines `__BACKEND_URL__` / `__BACKEND_KEY__` from `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY`.
+
+## Data model and RPCs
+
+Tables: `events`, `members`, `moments`, `photos`, `photo_files`, `audit_log`. All event-owned rows cascade from `events` on delete; `photos.member_id` cascades from members.
+
+Status values:
+
+- `members.status`: `active`, `pending`, `removed`
+- `photos.status`: `pending`, `confirmed`, `hidden`, `removed`
+- `events.status`: `active`, `closed`
+- Event flags: `require_member_approval` (default true), `require_upload_approval` (default true).
+
+| RPC | Behavior |
 |---|---|
-| `events` | `id`, `name`, `joinToken`, `startAt`, `endAt?`, `retentionDays`, `downloadPolicy`, `aiOptIn`, `status`, `myRole`, `myMemberId`, `hostName`, `momentsJson`, `createdAt`, `syncedAt` |
-| `members` | `id`, `eventId`, `displayName`, `role`, `deviceId`, `status`, `pendingCount`, `joinedAt` |
-| `photos` | `id`, `eventId`, `memberId`, `contributorName`, `storagePath`, `thumbPath`, `bytes`, `width`, `height`, `sha256`, `pHash`, `capturedAt`, `uploadedAt?`, `status`, `momentId?`, `tags`, `isMine`, `localFullPath?`, `localThumbPath?`, `lastError?` |
-| `upload_jobs` | `photoId`, `eventId`, `memberId`, `attempts`, `lastError?`, `createdAt`, `state` |
+| `create_event` | Creates event + active host member + moments + audit row. Join token is 24 random hex characters. |
+| `join_event` | Validates invite token and active event. If caller already has a member row: `removed` raises `The host removed you from this event.`; active/pending updates display name and returns the existing status unchanged. New member is inserted `pending` when member approval is required, else `active`. |
+| `put_photo_file` | Active member only, active event, strict path regex. Inserts base64 bytes into `public.photo_files`; conflict does nothing. |
+| `commit_photo` | Active member only, active event. Idempotent by photo id. Requires both files to be owned by the caller. Non-host/co-host upload becomes `pending` when upload approval is on, otherwise `confirmed`. Host/co-host uploads are `confirmed`. |
+| `moderate_photo` | Host/co-host can use any action; ordinary member only `remove`/`reject` on own photo. Maps approve/confirm/keep/restore -> `confirmed`; hide -> `hidden`; reject/remove -> `removed`; writes audit. |
+| `set_member_status` | Active host/co-host via `is_host`, cannot target host/co-host. `approve` -> `active`; `remove`/`reject` -> `removed`; logs `approve_member`/`reject_member`/`remove_member`. |
+| `set_approval_rules` | Active host/co-host. Updates both flags. Turning member approval off releases pending members to active; turning upload approval off releases pending photos to confirmed. Logs `set_approval_rules`. |
+| `update_event_policy` | Active host/co-host; retention/download/AI flags and audit. |
+| `sync_pending` | Updates caller's member pending-shot count. |
+| `delete_event` | Creator only (`host_user_id = auth.uid()`), else raises. Deletes the event row; FK cascades remove members, moments, photos, `photo_files` and audit rows. |
 
-Indexes exist on `eventId` for members/photos and the job table. `observeGallery(eventId)` filters `status NOT IN ('hidden','removed')` and orders by `capturedAt DESC`.
+RLS highlights:
+
+- `events`: readable by active or pending members.
+- `members`: own row, or active members of the same event.
+- `moments`: active members.
+- `photos`: host/co-host see all event rows; active non-host members see confirmed photos plus their own rows (so pending/rejected own uploads appear in "my shots" but not the gallery).
+- `photo_files`: host/co-host, own uploaded files, or files for a confirmed photo for active members.
+- `audit_log`: host/co-host.
+- Direct table writes are revoked from `anon`/`authenticated`; mutations only through RPCs.
 
 ## Photo lifecycle
 
-### Capture → confirmed
-
 ```
-Shutter
-  → CameraX ImageCapture writes cacheDir/captures/cap_<uuid>.jpg (min latency, JPEG 92)
-  → UploadEngine.enqueueCaptured(eventId, memberId, tempFile, momentId)
-        rejects if event is closed
-        PhotoProcessor.process(tempFile)
-        photoId = random UUID
-        LocalVault.writeEncrypted(vault/<photoId>.full.enc, fullJpeg)
-        LocalVault.writeEncrypted(vault/<photoId>.thumb.enc, thumbJpeg)
-        cacheDir/thumbs/<photoId>.jpg = plain thumb (for local preview only)
-        PhotoEntity(status=QUEUED, isMine=true) + UploadJobEntity(state=QUEUED)
-        delete temp capture; optional MediaExporter save if keep-original is on
-        UploadScheduler.schedule() (unique work, network constraint)
-        report pending count to backend
-  → status flow: QUEUED → UPLOADING → UPLOADED → CONFIRMED
-                              ↘ NEEDS_ATTENTION (permanent error or 8 attempts)
+Shutter (active member + active event)
+  -> CameraX capture file
+  -> UploadEngine.enqueueCaptured: active member/event re-check
+  -> PhotoProcessor (JPEG + 512 thumb, SHA-256, pHash)
+  -> LocalVault encrypted full + thumb in app-private storage
+  -> Room photo QUEUED + upload job QUEUED
+  -> WorkManager -> UploadEngine.processOne
+       -> re-check event/member active
+       -> put_photo_file thumbnail, original
+       -> commit_photo
+       -> non-host and upload approval on => local AWAITING_APPROVAL (hidden from gallery)
+       -> otherwise => CONFIRMED
+       -> delete vault copies/job
+       -> host Approve/confirm => confirmed on next refresh; Reject/remove => removed
 ```
 
-### Upload of one job (`UploadEngine.processOne`)
+`AWAITING_APPROVAL` is excluded by the gallery DAO; the shooter's recent shots list still shows their own pending status. Host approvals fetch pending photos directly (host RLS) on Android; web admin filters `status === 'pending'`.
 
-1. Re-read photo; skip if already `CONFIRMED`; move to `NEEDS_ATTENTION` if attempts exhausted, event closed, or previous terminal error.
-2. Increment attempts; set photo status `UPLOADING` (written to Room → UI updates immediately).
-3. Read thumbnail bytes from cache (fallback: decrypt vault thumb) and decrypt full JPEG from vault.
-4. Request signed upload URL for `events/<eventId>/thumbs/<photoId>.jpg` → PUT thumbnail.
-5. Request signed upload URL for `events/<eventId>/originals/<photoId>.jpg` → PUT original.
-6. Mark `UPLOADED`; call RPC `commit_photo` with metadata (dimensions, bytes, SHA-256, pHash, capturedAt, optional momentId).
-7. On success: `markConfirmed` (status `CONFIRMED`, `uploadedAt`, clear `lastError`, clear `localFullPath`), delete both vault files, delete job, report pending count. Plain thumb stays in `cacheDir/thumbs` only.
-8. On failure:
-   - **Transient** (`BackendException.isTransient`: 408, 429, 5xx, code 0 network/IO) → back to `QUEUED`, job stays; `processAllPending` returns `true` so WorkManager retries with backoff; after 8 attempts → `NEEDS_ATTENTION`.
-   - **Permanent** (4xx other, invalid data, closed event) → `NEEDS_ATTENTION` with message; shown in Event Detail/Admin and Camera pending pill; user can Retry (resets attempts and schedules immediately).
+## Auth and networking
 
-`processAllPending()` is guarded by a `Mutex` so overlapping worker/manual runs do not double-upload. `recoverPending()` runs at app start to report counts and schedule work for anything left queued (e.g. app killed mid-upload).
+- Android sign-in stores `Set-Cookie` name/value pairs bound to the backend base URL; no password is stored. `GET /auth/token` supplies the bearer token kept in memory; on 401 the client refreshes once. Sign-out calls `/auth/sign-out`, clears local tables and session state.
+- Web admin uses `fetch` with `credentials: 'include'`; token stays in memory. The user id from the auth response is stored with the saved config so host/member matching survives reload.
+- All requests send `apikey: <publishable key>`; data calls also send `Authorization: Bearer <token>`.
+- Photos are uploaded/read from `/rest/photo_files` as base64-encoded rows in Postgres (`data` column). There is no object storage bucket or signed URL flow in this architecture.
+- Gallery/approval freshness is poll-based (Android gallery 4 s, event sync every 16 s via 4x4 s loop, Android approvals 5 s, web detail 6 s). No realtime websocket is implemented.
 
-### Idempotency
+## Verification boundaries
 
-- The photo UUID is generated on-device before any network call.
-- Storage object paths derive from that UUID; upload sets `x-upsert: false`, so nothing is ever overwritten.
-- If a PUT actually succeeded earlier but its response was lost, the retry's PUT is rejected by Storage with `409 Duplicate`. Because the object key is this device-generated photo UUID, the client treats that 409 as "already uploaded" and proceeds to `commit_photo`. Other failures (403, 5xx, network) are still surfaced.
-- `commit_photo` inserts `ON CONFLICT (id) DO NOTHING`; if the row exists it returns the existing row. A retry after a lost commit response returns `CONFIRMED` without creating a duplicate gallery entry.
-- `PhotoRepository.refresh` also detects "server already confirmed my pending photo" and cleans up local vault/job remnants.
-
-### Display
-
-- Pending own shots: decrypted full-size copy is written on demand to `cacheDir/view/<id>.jpg`; thumbnail is the plain cache thumb.
-- Remote shots: short-lived signed download URLs (thumbnails for grid, original for viewer/download).
-- `ThumbModelCache` maps photo id → Coil model (local file first, else cached signed URL) and refreshes expired URLs as the list changes.
-
-## Gallery sync
-
-- On opening Gallery (and periodically while visible):
-  - `photos.refresh(eventId)` pulls newest 300 photos and merges into Room.
-  - `events.syncEvent(eventId)` pulls policy/status/members/moments every ~4th tick.
-- **Realtime:** `RealtimeClient` opens a WebSocket and sends `phx_join` for `realtime:event-<eventId>` with a `postgres_changes` INSERT binding filtered to that event and the anon/publishable key as `access_token`. The pill shows Live only after the server's join ack; a `postgres_changes` system error downgrades it to Connecting while the server retries the binding. Received `data.record` INSERT rows (or newer `data.new` / payload-level shapes) are decoded as `PhotoDto`, checked against the subscription ids and trigger a refresh.
-- **Fallback:** a 4-second polling loop runs regardless of socket state, so a blocked WebSocket (proxies, networks, publication missing) still shows new photos. Offline, refreshes fail silently and the UI keeps local data.
-- Filters (contributor, moment) are computed client-side from the Room gallery list. `NO_MOMENT` is a sentinel for photos without a moment.
-
-## Admin dashboard
-
-- Aggregate stats from Room: gallery count, members, pending jobs, needs-attention count, moderated count, cloud copy bytes.
-- **Duplicate clusters:** `findDuplicateClusters(photos)` considers only `CONFIRMED` photos; union-find merges two photos if SHA-256 matches exactly or `PhotoProcessor.hamming(pHashA, pHashB) <= 8` (64-bit dHash). Each cluster lists thumbnails with the largest file tagged; actions are Keep (`restore`), Hide, Remove. This is an assistive, human-reviewed step; nothing is deleted or hidden automatically. False positives/negatives are possible with perceptual hashing.
-- **Moderation:** `photos.moderate(myMemberId, photoId, action)` → RPC → local `status` update → audit reload. Hidden/removed photos disappear from the live gallery; they appear in the admin "Hidden & removed" row for Restore/Remove. A guest can remove only their own photo (`removeOwn`).
-- **Policy:** retention chip, guest download policy chips, AI opt-in switch → `updatePolicy` RPC → local event update. Host/co-host only (enforced server-side).
-- **AI grouping preview:** when `aiOptIn` is on, photos are grouped by capture day and by moment (metadata only) with thumbnails. The card explicitly labels outfit/face grouping and natural-language search as **Planned · not implemented** (mock UI).
-- **Audit log:** fetched from `audit_log` (newest 50), actor names resolved from members, actions mapped to human labels.
-
-## Backend contract
-
-See [`../supabase/schema.sql`](../supabase/schema.sql) for the authoritative definitions.
-
-- RPC parameter names used by `SupabaseBackend` must match the SQL exactly (`p_name`, `p_host_name`, …). Change both together.
-- RPC returns:
-  - `create_event` → `{ event, join_token, member, moments[] }`
-  - `join_event` → `{ event, member, moments[], host_name }`
-  - `commit_photo`, `moderate_photo` → photo row JSON
-  - `update_event_policy` → event row JSON
-  - `sync_pending` → `void`
-- REST reads: `GET /rest/v1/events?...`, `members`, `moments`, `photos`, `audit_log` with filters `id=eq.`, `event_id=eq.`, ordering and limits. Server rows may contain extra columns (e.g. `event.host_id`, `members.last_seen_at`); the Json parser ignores unknown keys.
-- Storage:
-  - Signed upload: `POST /storage/v1/object/upload/sign/event-photos/<path>` with `{}` → `{ url, token }`; the client resolves relative URLs against the project base URL and appends `?token=...`, then PUTs bytes with `x-upsert: false`. A repeat PUT for an existing object answers 409 Duplicate, which the signed-upload call treats as already uploaded (see Idempotency).
-  - Signed download: `POST /storage/v1/object/sign/event-photos/<path>` with `{ "expiresIn": 3600 }` → `{ signedURL }`.
-  - No object is ever deleted or overwritten by the client.
-- Realtime: websocket endpoint `ws(s)://<project>/realtime/v1/websocket?apikey=<anon/publishable>&vsn=1.0.0`; Phoenix join topic `realtime:event-<eventId>`, ref `blink-join`, payload `{ config: { broadcast: { ack:false, self:false }, presence: { key:"", enabled:false }, postgres_changes: [{ event:"INSERT", schema:"public", table:"photos", filter:"event_id=eq.<eventId>" }], private:false }, access_token: <anon/publishable> }`. Heartbeat: `{ topic:"phoenix", event:"heartbeat", payload:{} }` every 25 s. Server frames understood: join `phx_reply` (status ok/error, response.postgres_changes ids), heartbeat replies, `phx_error`, `phx_close`, `system` (`extension: "postgres_changes"` status ok/error) and `postgres_changes` (`payload.data.type`/`eventType`, `payload.data.record`/`new`, `payload.ids`).
-
-### Authorization rules implemented in SQL
-
-| Action | Who |
-|---|---|
-| Create event / become host | anyone with anon key (new host member + token) |
-| Join event | anyone with a valid token for an `active` event; same `device_id` reuses the existing member row |
-| Commit photo | active member of that event, active event, validated paths/size/hash |
-| Moderate (`hide`/`restore`/`remove`) | active `host` or `co-host` member of the event |
-| Moderate (`remove` only) | member on their own photo |
-| Update policy | active `host` or `co-host` member of the event |
-| Read events/members/moments/photos/audit | permissive `SELECT` for `anon`/`authenticated` (prototype; see privacy doc) |
-
-## Failure handling and threading
-
-- All network and Room access is suspending; `SupabaseBackend` switches to `Dispatchers.IO` for blocking OkHttp calls.
-- Uploads are serialised by `UploadEngine`'s mutex; WorkManager gives OS-level persistence and network constraints.
-- Camera capture uses a dedicated file and cleans it up on both success (moved into vault) and failure.
-- ViewModels expose snackbar messages through `MutableSharedFlow`; screens collect in `LaunchedEffect`.
-- Realtime reconnect is automatic; polling is always active as fallback. Realtime session is closed when the Gallery leaves composition (`onCleared`).
-- Known limits: device loss/uninstall loses local pending shots and local cache (cloud copies remain); no resumable (TUS) uploads yet; capture pipeline is JPEG-only; no foreground-service upload for very large bursts; Android battery optimisation may delay background retries when the app is not in foreground.
-
-## Dependencies (see `gradle/libs.versions.toml`)
-
-AGP 8.7.3 · Kotlin 2.0.21 · KSP 2.0.21-1.0.27 · Compose BOM 2024.12.01 · Material3 + extended icons · Navigation Compose 2.8.5 · Lifecycle 2.8.7 · Room 2.6.1 · WorkManager 2.9.0 · DataStore 1.1.1 · Coroutines 1.9.0 · CameraX 1.4.1 · ML Kit barcode-scanning 17.3.0 · ZXing core 3.5.3 · Coil 2.7.0 · OkHttp 4.12.0 · kotlinx-serialization-json 1.7.3 · ExifInterface 1.3.7 · JUnit 4.13.2
-
-compileSdk/targetSdk 35, minSdk 26, JVM target 17, `applicationId com.blink.eventcamera`.
+This describes the implementation in the repository. Live behavior depends on the deployed Amplify backend actually exposing the `/auth` and `/rest` contract and mapping `auth.uid()` to the Better Auth user id. It was not verified against the live AWS deployment in this workspace; see [`../STATUS.md`](../STATUS.md).

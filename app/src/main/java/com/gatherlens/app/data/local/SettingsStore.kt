@@ -18,20 +18,20 @@ data class BackendConfig(val url: String, val anonKey: String) {
 }
 
 data class AppSettings(
-    val supabaseUrl: String = BuildConfig.SUPABASE_URL,
-    val supabaseAnonKey: String = BuildConfig.SUPABASE_ANON_KEY,
+    val backendUrl: String = BuildConfig.AMPLIFY_BACKEND_URL,
+    val backendKey: String = BuildConfig.AMPLIFY_BACKEND_PUBLISHABLE_KEY,
     val displayName: String = "",
     val deviceId: String = "",
     val keepOriginal: Boolean = false
 ) {
-    val backend: BackendConfig get() = BackendConfig(supabaseUrl.trim(), supabaseAnonKey.trim())
+    val backend: BackendConfig get() = BackendConfig(backendUrl.trim(), backendKey.trim())
 }
 
 class SettingsStore(private val context: Context) {
 
     private object Keys {
-        val SUPABASE_URL = stringPreferencesKey("supabase_url")
-        val SUPABASE_ANON_KEY = stringPreferencesKey("supabase_anon_key")
+        val BACKEND_URL = stringPreferencesKey("backend_url")
+        val BACKEND_KEY = stringPreferencesKey("backend_key")
         val DISPLAY_NAME = stringPreferencesKey("display_name")
         val DEVICE_ID = stringPreferencesKey("device_id")
         val KEEP_ORIGINAL = booleanPreferencesKey("keep_original")
@@ -39,8 +39,8 @@ class SettingsStore(private val context: Context) {
 
     val settings: Flow<AppSettings> = context.gatherLensDataStore.data.map { prefs ->
         AppSettings(
-            supabaseUrl = prefs[Keys.SUPABASE_URL] ?: BuildConfig.SUPABASE_URL,
-            supabaseAnonKey = prefs[Keys.SUPABASE_ANON_KEY] ?: BuildConfig.SUPABASE_ANON_KEY,
+            backendUrl = prefs[Keys.BACKEND_URL] ?: BuildConfig.AMPLIFY_BACKEND_URL,
+            backendKey = prefs[Keys.BACKEND_KEY] ?: BuildConfig.AMPLIFY_BACKEND_PUBLISHABLE_KEY,
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             keepOriginal = prefs[Keys.KEEP_ORIGINAL] ?: false
@@ -61,8 +61,8 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveBackend(url: String, anonKey: String) {
         context.gatherLensDataStore.edit {
-            it[Keys.SUPABASE_URL] = url.trim().trimEnd('/')
-            it[Keys.SUPABASE_ANON_KEY] = anonKey.trim()
+            it[Keys.BACKEND_URL] = url.trim().trimEnd('/')
+            it[Keys.BACKEND_KEY] = anonKey.trim()
         }
     }
 

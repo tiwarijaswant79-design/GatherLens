@@ -22,6 +22,8 @@ data class EventDto(
     @SerialName("download_policy") val downloadPolicy: String = "originals",
     @SerialName("ai_opt_in") val aiOptIn: Boolean = false,
     val status: String = "active",
+    @SerialName("require_member_approval") val requireMemberApproval: Boolean = false,
+    @SerialName("require_upload_approval") val requireUploadApproval: Boolean = false,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("host_name") val hostName: String? = null
 )
@@ -84,7 +86,7 @@ data class JoinEventResult(
 )
 
 @Serializable
-data class SupabaseErrorBody(
+data class ErrorBody(
     val message: String? = null,
     val error: String? = null,
     val error_description: String? = null,

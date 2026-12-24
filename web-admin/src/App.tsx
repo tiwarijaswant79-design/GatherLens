@@ -1,6 +1,7 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   Database,
   Grid,
   History,
@@ -9,7 +10,9 @@ import {
   RefreshCw,
   ShieldCheck,
   Sliders,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -18,17 +21,19 @@ import {
   CreateEventInput,
   EventDto,
   MemberDto,
-  normalizeSupabaseUrl,
+  MemberReviewAction,
+  normalizeBackendUrl,
   PhotoDto,
-  SupabaseAdminClient,
-} from './lib/supabase';
+  PhotoModerationAction,
+  AmplifyAdminClient,
+} from './lib/amplify';
 import { QrCard } from './components/QrCard';
 import { CreateEventModal } from './components/CreateEventModal';
 import { PhotoGrid } from './components/PhotoGrid';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { AmbientBackground } from './components/AmbientBackground';
 
-const STORAGE_KEY = 'gatherlens_admin_backend_v1';
+const STORAGE_KEY = 'gatherlens_admin_backend_v2';
 
 function loadSavedConfig(): BackendConfig | null {
   try {
@@ -36,7 +41,11 @@ function loadSavedConfig(): BackendConfig | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BackendConfig>;
     if (parsed.url && parsed.anonKey) {
-      return { url: parsed.url, anonKey: parsed.anonKey };
+      return {
+        url: parsed.url,
+        anonKey: parsed.anonKey,
+        ...(parsed.userId ? { userId: parsed.userId } : {}),
+      };
     }
   } catch {
     // ignore corrupt storage
@@ -47,12 +56,14 @@ function loadSavedConfig(): BackendConfig | null {
 function AppContent() {
   const { theme } = useTheme();
   const [config, setConfig] = useState<BackendConfig | null>(() => loadSavedConfig());
-  const [urlInput, setUrlInput] = useState(config?.url ?? '');
-  const [keyInput, setKeyInput] = useState(config?.anonKey ?? '');
+  const [urlInput, setUrlInput] = useState(config?.url ?? __BACKEND_URL__);
+  const [keyInput, setKeyInput] = useState(config?.anonKey ?? __BACKEND_KEY__);
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
-  const client = useMemo(() => (config ? new SupabaseAdminClient(config) : null), [config]);
+  const client = useMemo(() => (config ? new AmplifyAdminClient(config) : null), [config]);
 
   const [events, setEvents] = useState<EventDto[]>([]);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -66,10 +77,16 @@ function AppContent() {
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [tab, setTab] = useState<'gallery' | 'members' | 'audit'>('gallery');
-  const [photoFilter, setPhotoFilter] = useState<'all' | 'confirmed' | 'hidden' | 'removed'>('all');
+  const [photoFilter, setPhotoFilter] = useState<'all' | 'pending' | 'confirmed' | 'hidden' | 'removed'>('all');
   const [busyPhotoId, setBusyPhotoId] = useState<string | null>(null);
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [savingRules, setSavingRules] = useState(false);
+  const [deletingEvent, setDeletingEvent] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const thumbsRef = useRef<Record<string, string>>({});
+  const mutatingRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -97,38 +114,48 @@ function AppContent() {
   }, [client]);
 
   const loadEventDetail = useCallback(
-    async (eventId: string) => {
+    async (eventId: string, silent = false) => {
       if (!client) return;
-      setLoadingDetail(true);
+      if (!silent) setLoadingDetail(true);
       try {
         const [mList, pList, aList] = await Promise.all([
           client.fetchMembers(eventId),
           client.fetchPhotos(eventId),
           client.fetchAudit(eventId),
         ]);
+        // Do not overwrite a just-completed moderation action with a stale poll.
+        if (silent && mutatingRef.current) return;
         setMembers(mList);
         setPhotos(pList);
         setAudit(aList);
 
-        const entries = await Promise.all(
-          pList.slice(0, 60).map(async (p) => {
-            try {
-              const signed = await client.createSignedDownloadUrl(p.thumb_path || p.storage_path, 3600);
-              return [p.id, signed] as const;
-            } catch {
-              return null;
-            }
-          })
-        );
-        const nextThumbs: Record<string, string> = {};
-        for (const item of entries) {
-          if (item) nextThumbs[item[0]] = item[1];
+        const nextThumbs: Record<string, string> = { ...thumbsRef.current };
+        const missing = pList.slice(0, 60).filter((p) => !nextThumbs[p.id]);
+        if (missing.length > 0) {
+          const entries = await Promise.all(
+            missing.map(async (p) => {
+              try {
+                const signed = await client.createSignedDownloadUrl(
+                  p.thumb_path || p.storage_path,
+                  3600
+                );
+                return [p.id, signed] as const;
+              } catch {
+                return null;
+              }
+            })
+          );
+          for (const item of entries) {
+            if (item) nextThumbs[item[0]] = item[1];
+          }
+          if (silent && mutatingRef.current) return;
+          thumbsRef.current = nextThumbs;
+          setThumbUrls(nextThumbs);
         }
-        setThumbUrls(nextThumbs);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to refresh event');
+        if (!silent) showToast(err instanceof Error ? err.message : 'Failed to refresh event');
       } finally {
-        setLoadingDetail(false);
+        if (!silent) setLoadingDetail(false);
       }
     },
     [client, showToast]
@@ -142,13 +169,27 @@ function AppContent() {
 
   useEffect(() => {
     if (client && selectedEventId) {
+      thumbsRef.current = {};
+      setThumbUrls({});
       void loadEventDetail(selectedEventId);
     } else {
+      thumbsRef.current = {};
       setMembers([]);
       setPhotos([]);
       setAudit([]);
       setThumbUrls({});
     }
+  }, [client, selectedEventId, loadEventDetail]);
+
+  // Live approval queue: poll lightly and only download thumbnails for new photos.
+  useEffect(() => {
+    if (!client || !selectedEventId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !mutatingRef.current) {
+        void loadEventDetail(selectedEventId, true);
+      }
+    }, 6000);
+    return () => window.clearInterval(timer);
   }, [client, selectedEventId, loadEventDetail]);
 
   const selectedEvent = useMemo(
@@ -158,11 +199,24 @@ function AppContent() {
 
   const membersById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
 
-  const actorId = useMemo(() => {
-    if (!selectedEvent) return null;
-    if (selectedEvent.host_id) return selectedEvent.host_id;
-    return members.find((m) => m.role === 'host' || m.role === 'co-host')?.id ?? null;
-  }, [selectedEvent, members]);
+  const actorMember = useMemo(() => {
+    const uid = client?.userId;
+    return (
+      (uid ? members.find((m) => m.user_id === uid) : undefined) ??
+      members.find((m) => m.role === 'host') ??
+      members.find((m) => m.role === 'co-host') ??
+      null
+    );
+  }, [members, client]);
+  const actorId = actorMember?.id ?? null;
+  // Only the signed-in event creator is trusted with the destructive cloud delete.
+  // The server's delete_event RPC enforces the same host_user_id = auth.uid() rule.
+  const isHost = Boolean(
+    selectedEvent &&
+      client?.userId &&
+      selectedEvent.host_user_id === client.userId
+  );
+  const canManage = Boolean(actorMember && (isHost || actorMember.role === 'co-host'));
 
   const filteredPhotos = useMemo(() => {
     if (photoFilter === 'all') return photos;
@@ -171,22 +225,26 @@ function AppContent() {
 
   const handleConnect = async (e: FormEvent) => {
     e.preventDefault();
-    const normalized = normalizeSupabaseUrl(urlInput);
+    const normalized = normalizeBackendUrl(urlInput);
     const anonKey = keyInput.trim();
     if (!normalized) {
-      setConnectError('Enter a valid Supabase Project URL (https://<project-ref>.supabase.co).');
+      setConnectError('Enter a valid Amplify backend URL.');
       return;
     }
     if (!anonKey) {
-      setConnectError('Enter your Supabase anon / publishable key.');
+      setConnectError('Enter your publishable key.');
       return;
     }
     setConnecting(true);
     setConnectError(null);
     try {
-      const nextClient = new SupabaseAdminClient({ url: normalized, anonKey });
-      await nextClient.testConnection();
-      const nextConfig = { url: normalized, anonKey };
+      const nextClient = new AmplifyAdminClient({ url: normalized, anonKey });
+      await nextClient.signIn(emailInput.trim(), passwordInput);
+      const nextConfig: BackendConfig = {
+        url: normalized,
+        anonKey,
+        ...(nextClient.userId ? { userId: nextClient.userId } : {}),
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextConfig));
       setConfig(nextConfig);
     } catch (err) {
@@ -197,27 +255,45 @@ function AppContent() {
   };
 
   const handleDisconnect = () => {
+    const previous = client;
     localStorage.removeItem(STORAGE_KEY);
     setConfig(null);
     setEvents([]);
     setSelectedEventId(null);
+    if (previous) void previous.signOut();
   };
 
   const handleCreateEvent = async (input: CreateEventInput) => {
     if (!client) return;
-    const res = await client.createEvent(input);
-    setEvents((prev) => [res.event, ...prev]);
-    setSelectedEventId(res.event.id);
-    showToast(`Created "${res.event.name}" — QR ready for guests`);
+    mutatingRef.current = true;
+    try {
+      const res = await client.createEvent(input);
+      setEvents((prev) => [res.event, ...prev]);
+      setSelectedEventId(res.event.id);
+      showToast(`Created "${res.event.name}" — QR ready for guests`);
+    } finally {
+      mutatingRef.current = false;
+    }
   };
 
-  const handleModerate = async (photoId: string, action: 'hide' | 'remove' | 'restore') => {
+  const handleModerate = async (photoId: string, action: PhotoModerationAction) => {
     if (!client || !actorId) return;
+    mutatingRef.current = true;
     setBusyPhotoId(photoId);
     try {
       const updated = await client.moderatePhoto(actorId, photoId, action);
       setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      showToast(`Photo ${action === 'restore' ? 'restored' : action === 'hide' ? 'hidden' : 'removed'}`);
+      const verb =
+        action === 'approve'
+          ? 'approved and published'
+          : action === 'reject'
+          ? 'rejected and removed'
+          : action === 'restore'
+          ? 'restored'
+          : action === 'hide'
+          ? 'hidden'
+          : 'removed';
+      showToast(`Photo ${verb}`);
       if (selectedEventId) {
         const aList = await client.fetchAudit(selectedEventId);
         setAudit(aList);
@@ -226,6 +302,71 @@ function AppContent() {
       showToast(err instanceof Error ? err.message : 'Moderation failed');
     } finally {
       setBusyPhotoId(null);
+      mutatingRef.current = false;
+    }
+  };
+
+  const handleReviewMember = async (memberId: string, action: MemberReviewAction) => {
+    if (!client || !actorId) return;
+    mutatingRef.current = true;
+    setBusyMemberId(memberId);
+    try {
+      const updated = await client.setMemberStatus(memberId, action);
+      setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      const verb = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'removed';
+      showToast(`${updated.display_name} ${verb}`);
+      if (selectedEventId) {
+        const aList = await client.fetchAudit(selectedEventId);
+        setAudit(aList);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Member review failed');
+    } finally {
+      setBusyMemberId(null);
+      mutatingRef.current = false;
+    }
+  };
+
+  const handleApprovalRules = async (requireMemberApproval: boolean, requireUploadApproval: boolean) => {
+    if (!client || !selectedEvent || !actorId) return;
+    mutatingRef.current = true;
+    setSavingRules(true);
+    try {
+      const updated = await client.setApprovalRules(selectedEvent.id, requireMemberApproval, requireUploadApproval);
+      setEvents((prev) => prev.map((e) => (e.id === updated.id ? { ...e, ...updated } : e)));
+      showToast('Approval rules updated');
+      void loadEventDetail(selectedEvent.id);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update approval rules');
+    } finally {
+      setSavingRules(false);
+      mutatingRef.current = false;
+    }
+  };
+
+  const handleDeleteEvent = async () => {
+    if (!client || !isHost || !selectedEvent || deletingEvent) return;
+    const eventId = selectedEvent.id;
+    const eventName = selectedEvent.name;
+    mutatingRef.current = true;
+    setDeletingEvent(true);
+    try {
+      await client.deleteEvent(eventId);
+      setEvents((prev) => prev.filter((e) => e.id !== eventId));
+      setSelectedEventId((prev) => (prev === eventId ? null : prev));
+      setMembers([]);
+      setPhotos([]);
+      setAudit([]);
+      thumbsRef.current = {};
+      setThumbUrls({});
+      setConfirmDeleteOpen(false);
+      showToast(`Deleted "${eventName}" from the cloud`);
+      await loadEvents();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete event');
+    } finally {
+      setDeletingEvent(false);
+      mutatingRef.current = false;
     }
   };
 
@@ -235,6 +376,7 @@ function AppContent() {
     aiOptIn: boolean
   ) => {
     if (!client || !selectedEvent || !actorId) return;
+    mutatingRef.current = true;
     setSavingPolicy(true);
     try {
       const updated = await client.updateEventPolicy(actorId, selectedEvent.id, retentionDays, downloadPolicy, aiOptIn);
@@ -244,6 +386,7 @@ function AppContent() {
       showToast(err instanceof Error ? err.message : 'Failed to update policy');
     } finally {
       setSavingPolicy(false);
+      mutatingRef.current = false;
     }
   };
 
@@ -267,17 +410,17 @@ function AppContent() {
             </div>
           </div>
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Enter your Supabase Project URL and public anon/publishable key once. Guests only scan the event QR code — they never enter any URL or API key.
+            Enter your Amplify backend URL and publishable key once. Guests only scan the event QR code — they never enter any URL or API key.
           </p>
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="sb-url" className="text-xs font-medium text-zinc-400 ml-1">
-                Supabase Project URL
+                Amplify backend URL
               </label>
               <input
                 id="sb-url"
                 className="input mono"
-                placeholder="https://your-project-ref.supabase.co"
+                placeholder="https://your-backend-url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 autoFocus
@@ -296,10 +439,9 @@ function AppContent() {
                 onChange={(e) => setKeyInput(e.target.value)}
               />
             </div>
-            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs text-zinc-400 leading-relaxed">
-              <strong className="text-zinc-200">Security note:</strong> Use only the public{' '}
-              <span className="mono">anon</span> key, never the <span className="mono">service_role</span> key.
-            </div>
+            <input className="input" type="email" placeholder="Email" required value={emailInput} onChange={(e) => setEmailInput(e.target.value)} />
+            <input className="input" type="password" placeholder="Password" required value={passwordInput} onChange={(e) => setPasswordInput(e.target.value)} />
+            <p className="text-xs text-zinc-400">Create your account in the Android app first, then sign in here.</p>
           </div>
           {connectError && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
@@ -311,7 +453,7 @@ function AppContent() {
             disabled={connecting}
             className={`w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg disabled:opacity-60`}
           >
-            {connecting ? 'Testing Connection…' : 'Connect Admin Console'}
+            {connecting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
@@ -320,6 +462,8 @@ function AppContent() {
 
   const confirmedCount = photos.filter((p) => p.status === 'confirmed').length;
   const hiddenCount = photos.filter((p) => p.status === 'hidden').length;
+  const pendingPhotos = photos.filter((p) => p.status === 'pending');
+  const pendingMembers = members.filter((m) => m.status === 'pending');
 
   return (
     <div className={`min-h-screen flex flex-col relative overflow-x-hidden ${theme.bg}`}>
@@ -476,6 +620,8 @@ function AppContent() {
                   <h1 className="text-3xl font-bold text-white tracking-tight">{selectedEvent.name}</h1>
                   <p className="text-zinc-400 text-sm mt-1">
                     {confirmedCount} live photos • {hiddenCount} hidden • {members.length} members
+                    {(pendingPhotos.length > 0 || pendingMembers.length > 0) &&
+                      ` • ${pendingPhotos.length} upload${pendingPhotos.length === 1 ? '' : 's'} and ${pendingMembers.length} member${pendingMembers.length === 1 ? '' : 's'} awaiting approval`}
                   </p>
                 </div>
                 <span className="badge badge-live self-start sm:self-auto">
@@ -484,11 +630,53 @@ function AppContent() {
                 </span>
               </div>
 
+              {(pendingMembers.length > 0 || pendingPhotos.length > 0) && (
+                <div className="glass rounded-3xl p-4 border border-amber-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-300 shrink-0">
+                      <ShieldCheck className="w-4.5 h-4.5" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-white">Approval queue</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        {pendingMembers.length} member{pendingMembers.length === 1 ? '' : 's'} waiting to join by display name •{' '}
+                        {pendingPhotos.length} upload{pendingPhotos.length === 1 ? '' : 's'} waiting to be published to the live gallery
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    {pendingMembers.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setTab('members')}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Review members ({pendingMembers.length})
+                      </button>
+                    )}
+                    {pendingPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          setTab('gallery');
+                          setPhotoFilter('pending');
+                        }}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Review uploads ({pendingPhotos.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <QrCard
                 eventName={selectedEvent.name}
                 joinToken={selectedEvent.join_token}
-                supabaseUrl={config.url}
-                supabaseAnonKey={config.anonKey}
+                backendUrl={config.url}
+                backendKey={config.anonKey}
               />
 
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
@@ -517,14 +705,14 @@ function AppContent() {
 
                     {tab === 'gallery' && (
                       <div className="flex flex-wrap gap-1.5">
-                        {(['all', 'confirmed', 'hidden', 'removed'] as const).map((f) => (
+                        {(['all', 'pending', 'confirmed', 'hidden', 'removed'] as const).map((f) => (
                           <button
                             key={f}
                             type="button"
                             className={`btn btn-sm capitalize ${photoFilter === f ? 'btn-primary' : ''}`}
                             onClick={() => setPhotoFilter(f)}
                           >
-                            {f}
+                            {f === 'pending' ? `pending (${pendingPhotos.length})` : f}
                           </button>
                         ))}
                       </div>
@@ -537,7 +725,7 @@ function AppContent() {
                         photos={filteredPhotos}
                         membersById={membersById}
                         thumbUrls={thumbUrls}
-                        canModerate={Boolean(actorId)}
+                        canModerate={canManage}
                         busyPhotoId={busyPhotoId}
                         onModerate={(id, action) => void handleModerate(id, action)}
                       />
@@ -551,25 +739,89 @@ function AppContent() {
                               <th className="pb-3 pl-2">Name</th>
                               <th className="pb-3">Role</th>
                               <th className="pb-3">Status</th>
-                              <th className="pb-3 text-right pr-2">Pending</th>
+                              <th className="pb-3 text-center">Pending uploads</th>
+                              <th className="pb-3 text-right pr-2">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-white/[0.06]">
-                            {members.map((m) => (
-                              <tr key={m.id} className="text-sm text-zinc-200">
-                                <td className="py-3 pl-2 font-medium">{m.display_name}</td>
-                                <td className="py-3">
-                                  <span className={`badge ${m.role === 'host' ? 'badge-amber' : ''}`}>
-                                    {m.role}
-                                  </span>
-                                </td>
-                                <td className="py-3 text-zinc-400">{m.status}</td>
-                                <td className="py-3 text-right pr-2">{m.pending_count}</td>
-                              </tr>
-                            ))}
+                            {members.map((m) => {
+                              const memberBusy = busyMemberId === m.id;
+                              const reviewable = canManage && (m.role === 'guest' || m.role === 'viewer');
+                              return (
+                                <tr key={m.id} className="text-sm text-zinc-200">
+                                  <td className="py-3 pl-2 font-medium">{m.display_name}</td>
+                                  <td className="py-3">
+                                    <span className={`badge ${m.role === 'host' ? 'badge-amber' : ''}`}>
+                                      {m.role}
+                                    </span>
+                                  </td>
+                                  <td className="py-3">
+                                    <span
+                                      className={`badge ${
+                                        m.status === 'pending'
+                                          ? 'badge-amber'
+                                          : m.status === 'removed'
+                                          ? 'badge-danger'
+                                          : 'badge-live'
+                                      }`}
+                                    >
+                                      {m.status === 'pending' ? 'pending approval' : m.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 text-center text-zinc-400">{m.pending_count}</td>
+                                  <td className="py-3 pr-2">
+                                    <div className="flex justify-end gap-1.5">
+                                      {reviewable && m.status === 'pending' && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            disabled={memberBusy}
+                                            onClick={() => void handleReviewMember(m.id, 'approve')}
+                                          >
+                                            <Check className="w-3.5 h-3.5" />
+                                            Approve
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-danger"
+                                            disabled={memberBusy}
+                                            onClick={() => void handleReviewMember(m.id, 'reject')}
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                            Reject
+                                          </button>
+                                        </>
+                                      )}
+                                      {reviewable && m.status === 'active' && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm btn-danger"
+                                          disabled={memberBusy}
+                                          onClick={() => void handleReviewMember(m.id, 'remove')}
+                                        >
+                                          Remove
+                                        </button>
+                                      )}
+                                      {reviewable && m.status === 'removed' && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          disabled={memberBusy}
+                                          onClick={() => void handleReviewMember(m.id, 'approve')}
+                                        >
+                                          Re-approve
+                                        </button>
+                                      )}
+                                      {!reviewable && <span className="text-xs text-zinc-500">—</span>}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                             {members.length === 0 && (
                               <tr>
-                                <td colSpan={4} className="py-12 text-center text-zinc-500 text-sm">
+                                <td colSpan={5} className="py-12 text-center text-zinc-500 text-sm">
                                   No members joined yet. Share the QR code above.
                                 </td>
                               </tr>
@@ -606,6 +858,46 @@ function AppContent() {
                 </div>
 
                 <div className="space-y-4">
+                  <div className="glass rounded-3xl p-5 space-y-3 border border-amber-400/20">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-amber-300" />
+                      <h3 className="text-sm font-semibold text-white">Approval rules</h3>
+                    </div>
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <span>
+                        <span className="block text-sm text-zinc-200">Approve new guests</span>
+                        <span className="block text-xs text-zinc-400">New guests stay pending until a host or co-host approves them.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="mt-1 w-4 h-4 accent-amber-400 shrink-0"
+                        disabled={!canManage || savingRules}
+                        checked={selectedEvent.require_member_approval === true}
+                        onChange={(e) =>
+                          void handleApprovalRules(e.target.checked, selectedEvent.require_upload_approval === true)
+                        }
+                      />
+                    </label>
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <span>
+                        <span className="block text-sm text-zinc-200">Approve guest uploads</span>
+                        <span className="block text-xs text-zinc-400">Guest uploads stay out of the live gallery until approved.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="mt-1 w-4 h-4 accent-amber-400 shrink-0"
+                        disabled={!canManage || savingRules}
+                        checked={selectedEvent.require_upload_approval === true}
+                        onChange={(e) =>
+                          void handleApprovalRules(selectedEvent.require_member_approval === true, e.target.checked)
+                        }
+                      />
+                    </label>
+                    {!canManage && (
+                      <p className="text-xs text-zinc-500">Only the host or a co-host can change approval rules.</p>
+                    )}
+                  </div>
+
                   <div className="glass rounded-3xl p-6 space-y-5">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                       <Sliders className="w-4 h-4 text-zinc-400" />
@@ -696,6 +988,28 @@ function AppContent() {
                     </div>
                     <span className="badge">SECURE</span>
                   </div>
+
+                  <div className="glass rounded-3xl p-5 space-y-2.5 border border-rose-500/15">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-white">Danger zone</p>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {isHost
+                            ? 'Permanently delete this event, its members, photo records and stored files from the cloud for everyone.'
+                            : 'Only the event creator (host) can delete this event from the cloud.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!isHost || deletingEvent || !actorId}
+                        onClick={() => setConfirmDeleteOpen(true)}
+                        className="btn btn-sm btn-danger shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {deletingEvent ? 'Deleting…' : 'Delete event'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -709,7 +1023,7 @@ function AppContent() {
               </h2>
               <p className="text-zinc-400 max-w-sm text-sm mb-6">
                 {loadingEvents
-                  ? 'Fetching your events from Supabase.'
+                  ? 'Fetching your events from Amplify.'
                   : 'Select an existing event from the sidebar or create a new one to manage QR invites and photos.'}
               </p>
               {!loadingEvents && (
@@ -730,6 +1044,66 @@ function AppContent() {
       {showCreateModal && (
         <CreateEventModal onClose={() => setShowCreateModal(false)} onCreate={handleCreateEvent} />
       )}
+
+      <AnimatePresence>
+        {confirmDeleteOpen && selectedEvent && (
+          <motion.div
+            key="delete-event-modal"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-5 bg-black/75 backdrop-blur-md"
+            onClick={() => {
+              if (!deletingEvent) setConfirmDeleteOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+              className="glass-strong w-full max-w-md rounded-3xl p-6 shadow-2xl border border-rose-500/25"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-400 shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Delete event for everyone?</h2>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    {selectedEvent.name}
+                  </p>
+                </div>
+              </div>
+              <p className="text-sm text-zinc-300 leading-relaxed mt-4">
+                This permanently removes the event, every member, every photo record and every stored photo
+                file from the Amplify backend. Guests will no longer see this event or its gallery. This
+                cannot be undone.
+              </p>
+              <div className="mt-6 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={deletingEvent}
+                  onClick={() => setConfirmDeleteOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn bg-rose-500/20 border-rose-500/40 text-rose-300 hover:bg-rose-500/30 disabled:opacity-60 disabled:pointer-events-none"
+                  disabled={deletingEvent || !isHost}
+                  onClick={() => void handleDeleteEvent()}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {deletingEvent ? 'Deleting from cloud…' : 'Delete permanently'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="fixed bottom-6 right-6 z-50 pointer-events-none">
         <AnimatePresence>
