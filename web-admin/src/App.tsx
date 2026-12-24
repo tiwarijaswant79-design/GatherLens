@@ -1,8 +1,8 @@
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
-  Database,
+  Clock,
   Grid,
   History,
   LogOut,
@@ -16,13 +16,13 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AccountType,
   AuditDto,
   BackendConfig,
   CreateEventInput,
   EventDto,
   MemberDto,
   MemberReviewAction,
-  normalizeBackendUrl,
   PhotoDto,
   PhotoModerationAction,
   AmplifyAdminClient,
@@ -30,6 +30,8 @@ import {
 import { QrCard } from './components/QrCard';
 import { CreateEventModal } from './components/CreateEventModal';
 import { PhotoGrid } from './components/PhotoGrid';
+import { AuthScreen } from './components/AuthScreen';
+import { JoinEventPanel } from './components/JoinEventPanel';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { AmbientBackground } from './components/AmbientBackground';
 
@@ -45,6 +47,10 @@ function loadSavedConfig(): BackendConfig | null {
         url: parsed.url,
         anonKey: parsed.anonKey,
         ...(parsed.userId ? { userId: parsed.userId } : {}),
+        ...(parsed.accountType === 'guest' || parsed.accountType === 'host'
+          ? { accountType: parsed.accountType }
+          : {}),
+        ...(parsed.name ? { name: parsed.name } : {}),
       };
     }
   } catch {
@@ -56,14 +62,10 @@ function loadSavedConfig(): BackendConfig | null {
 function AppContent() {
   const { theme } = useTheme();
   const [config, setConfig] = useState<BackendConfig | null>(() => loadSavedConfig());
-  const [urlInput, setUrlInput] = useState(config?.url ?? __BACKEND_URL__);
-  const [keyInput, setKeyInput] = useState(config?.anonKey ?? __BACKEND_KEY__);
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [connecting, setConnecting] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
 
   const client = useMemo(() => (config ? new AmplifyAdminClient(config) : null), [config]);
+  const accountType: AccountType = config?.accountType === 'guest' ? 'guest' : 'host';
+  const isHostAccount = accountType === 'host';
 
   const [events, setEvents] = useState<EventDto[]>([]);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -199,15 +201,20 @@ function AppContent() {
 
   const membersById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
 
+  const selectedMember = useMemo(() => {
+    const uid = client?.userId;
+    return uid ? members.find((m) => m.user_id === uid) ?? null : null;
+  }, [members, client]);
+  const waitingForApproval = selectedMember?.status === 'pending';
+  const membershipRemoved = selectedMember?.status === 'removed';
+
   const actorMember = useMemo(() => {
     const uid = client?.userId;
-    return (
-      (uid ? members.find((m) => m.user_id === uid) : undefined) ??
-      members.find((m) => m.role === 'host') ??
-      members.find((m) => m.role === 'co-host') ??
-      null
-    );
-  }, [members, client]);
+    if (uid) return members.find((m) => m.user_id === uid) ?? null;
+    // Legacy saved host configs may predate the stored user id.
+    if (!isHostAccount) return null;
+    return members.find((m) => m.role === 'host') ?? members.find((m) => m.role === 'co-host') ?? null;
+  }, [members, client, isHostAccount]);
   const actorId = actorMember?.id ?? null;
   // Only the signed-in event creator is trusted with the destructive cloud delete.
   // The server's delete_event RPC enforces the same host_user_id = auth.uid() rule.
@@ -216,42 +223,26 @@ function AppContent() {
       client?.userId &&
       selectedEvent.host_user_id === client.userId
   );
-  const canManage = Boolean(actorMember && (isHost || actorMember.role === 'co-host'));
+  // Guest/customer accounts never get management controls; a host account viewing
+  // someone else's event as an ordinary guest is read-only there too.
+  const canManage = Boolean(isHostAccount && actorMember && (isHost || actorMember.role === 'co-host'));
+
+  // A guest who is still waiting for approval only has the gallery tab available.
+  useEffect(() => {
+    if (!canManage && tab !== 'gallery') setTab('gallery');
+  }, [canManage, tab]);
 
   const filteredPhotos = useMemo(() => {
     if (photoFilter === 'all') return photos;
     return photos.filter((p) => p.status === photoFilter);
   }, [photos, photoFilter]);
 
-  const handleConnect = async (e: FormEvent) => {
-    e.preventDefault();
-    const normalized = normalizeBackendUrl(urlInput);
-    const anonKey = keyInput.trim();
-    if (!normalized) {
-      setConnectError('Enter a valid Amplify backend URL.');
-      return;
-    }
-    if (!anonKey) {
-      setConnectError('Enter your publishable key.');
-      return;
-    }
-    setConnecting(true);
-    setConnectError(null);
-    try {
-      const nextClient = new AmplifyAdminClient({ url: normalized, anonKey });
-      await nextClient.signIn(emailInput.trim(), passwordInput);
-      const nextConfig: BackendConfig = {
-        url: normalized,
-        anonKey,
-        ...(nextClient.userId ? { userId: nextClient.userId } : {}),
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextConfig));
-      setConfig(nextConfig);
-    } catch (err) {
-      setConnectError(err instanceof Error ? err.message : 'Connection failed');
-    } finally {
-      setConnecting(false);
-    }
+  const handleAuthenticated = (nextConfig: BackendConfig) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextConfig));
+    setConfig(nextConfig);
+    setTab('gallery');
+    setPhotoFilter('all');
+    setSelectedEventId(null);
   };
 
   const handleDisconnect = () => {
@@ -260,11 +251,29 @@ function AppContent() {
     setConfig(null);
     setEvents([]);
     setSelectedEventId(null);
+    setMembers([]);
+    setPhotos([]);
+    setAudit([]);
+    setShowCreateModal(false);
+    setConfirmDeleteOpen(false);
     if (previous) void previous.signOut();
   };
 
+  const handleJoinEvent = async (inviteCode: string, displayName: string) => {
+    if (!client) throw new Error('Please sign in again.');
+    const result = await client.joinEvent(inviteCode, displayName);
+    await loadEvents();
+    setSelectedEventId(result.event.id);
+    setTab('gallery');
+    showToast(
+      result.member.status === 'pending'
+        ? `Request sent to join "${result.event.name}" — waiting for the host's approval`
+        : `Joined "${result.event.name}"`
+    );
+  };
+
   const handleCreateEvent = async (input: CreateEventInput) => {
-    if (!client) return;
+    if (!client || !isHostAccount) return;
     mutatingRef.current = true;
     try {
       const res = await client.createEvent(input);
@@ -392,71 +401,7 @@ function AppContent() {
 
   if (!config) {
     return (
-      <div className={`min-h-screen relative flex items-center justify-center p-6 ${theme.bg}`}>
-        <AmbientBackground />
-        <form
-          className="relative z-10 glass-strong w-full max-w-md p-8 rounded-3xl space-y-6 shadow-2xl"
-          onSubmit={handleConnect}
-        >
-          <div className="flex items-center gap-3">
-            <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${theme.accent} p-[1px] shadow-lg`}>
-              <div className="w-full h-full bg-[#090b12] rounded-[11px] flex items-center justify-center">
-                <Database className="w-6 h-6 text-white" />
-              </div>
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-white tracking-tight">GatherLens Admin</h1>
-              <span className="badge badge-amber mt-0.5">Admin Only</span>
-            </div>
-          </div>
-          <p className="text-sm text-zinc-400 leading-relaxed">
-            Enter your Amplify backend URL and publishable key once. Guests only scan the event QR code — they never enter any URL or API key.
-          </p>
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="sb-url" className="text-xs font-medium text-zinc-400 ml-1">
-                Amplify backend URL
-              </label>
-              <input
-                id="sb-url"
-                className="input mono"
-                placeholder="https://your-backend-url"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="sb-key" className="text-xs font-medium text-zinc-400 ml-1">
-                Anon / Publishable Key
-              </label>
-              <input
-                id="sb-key"
-                type="password"
-                className="input mono"
-                placeholder="eyJhbGciOiJIUzI1NiIs..."
-                value={keyInput}
-                onChange={(e) => setKeyInput(e.target.value)}
-              />
-            </div>
-            <input className="input" type="email" placeholder="Email" required value={emailInput} onChange={(e) => setEmailInput(e.target.value)} />
-            <input className="input" type="password" placeholder="Password" required value={passwordInput} onChange={(e) => setPasswordInput(e.target.value)} />
-            <p className="text-xs text-zinc-400">Create your account in the Android app first, then sign in here.</p>
-          </div>
-          {connectError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
-              {connectError}
-            </div>
-          )}
-          <button
-            type="submit"
-            disabled={connecting}
-            className={`w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg disabled:opacity-60`}
-          >
-            {connecting ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>
-      </div>
+      <AuthScreen defaultUrl={__BACKEND_URL__} defaultKey={__BACKEND_KEY__} onAuthenticated={handleAuthenticated} />
     );
   }
 
@@ -483,12 +428,13 @@ function AppContent() {
               </span>
               <span className={`hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${theme.badge}`}>
                 <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${theme.dot}`} />
-                Admin
+                {isHostAccount ? 'Host' : 'Guest'}
               </span>
             </div>
           </div>
 
-          <nav className="flex items-center bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]">
+          {canManage && (
+          <nav className="flex items-center bg-white/[0.04] p-1 rounded-xl border border-white/[0.06]" aria-label="Event views">
             <button
               type="button"
               onClick={() => setTab('gallery')}
@@ -526,11 +472,14 @@ function AppContent() {
               Audit
             </button>
           </nav>
+          )}
 
           <div className="flex items-center gap-1.5">
-            <span className="hidden lg:inline-flex badge mono max-w-[200px] truncate" title={config.url}>
-              {config.url.replace(/^https?:\/\//, '')}
-            </span>
+            {isHostAccount && (
+              <span className="hidden lg:inline-flex badge mono max-w-[200px] truncate" title={config.url}>
+                {config.url.replace(/^https?:\/\//, '')}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -550,7 +499,7 @@ function AppContent() {
               className="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium text-white hover:bg-white/10 transition-all flex items-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Disconnect</span>
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </div>
@@ -558,18 +507,26 @@ function AppContent() {
 
       <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-20 w-full flex-1 grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-6 items-start">
         <aside className="flex flex-col gap-3">
-          <div className="flex items-center justify-between px-1">
+          <JoinEventPanel
+            key={config.url}
+            defaultName={config.name || client?.displayName || ''}
+            onJoin={handleJoinEvent}
+          />
+
+          <div className="flex items-center justify-between px-1 pt-1">
             <h2 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              Events ({events.length})
+              {isHostAccount ? `Events (${events.length})` : `Joined events (${events.length})`}
             </h2>
-            <button
-              type="button"
-              onClick={() => setShowCreateModal(true)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg flex items-center gap-1`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              New
-            </button>
+            {isHostAccount && (
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(true)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg flex items-center gap-1`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New
+              </button>
+            )}
           </div>
 
           {eventsError && (
@@ -584,7 +541,13 @@ function AppContent() {
             )}
             {events.length === 0 && !loadingEvents && (
               <div className="glass rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
-                No events yet. Click <strong className="text-white">New</strong> to create one and generate a QR code.
+                {isHostAccount ? (
+                  <>
+                    No events yet. Click <strong className="text-white">New</strong> to create one and generate a QR code.
+                  </>
+                ) : (
+                  "You haven't joined any events yet. Enter an invite code above to open the shared gallery."
+                )}
               </div>
             )}
             {events.map((ev) => (
@@ -619,9 +582,19 @@ function AppContent() {
                 <div>
                   <h1 className="text-3xl font-bold text-white tracking-tight">{selectedEvent.name}</h1>
                   <p className="text-zinc-400 text-sm mt-1">
-                    {confirmedCount} live photos • {hiddenCount} hidden • {members.length} members
-                    {(pendingPhotos.length > 0 || pendingMembers.length > 0) &&
-                      ` • ${pendingPhotos.length} upload${pendingPhotos.length === 1 ? '' : 's'} and ${pendingMembers.length} member${pendingMembers.length === 1 ? '' : 's'} awaiting approval`}
+                    {canManage ? (
+                      <>
+                        {confirmedCount} live photos • {hiddenCount} hidden • {members.length} members
+                        {(pendingPhotos.length > 0 || pendingMembers.length > 0) &&
+                          ` • ${pendingPhotos.length} upload${pendingPhotos.length === 1 ? '' : 's'} and ${pendingMembers.length} member${pendingMembers.length === 1 ? '' : 's'} awaiting approval`}
+                      </>
+                    ) : waitingForApproval ? (
+                      <>Requested as {selectedMember?.display_name || config.name || 'Guest'} • waiting for host approval</>
+                    ) : membershipRemoved ? (
+                      <>Your membership in this event is no longer active</>
+                    ) : (
+                      <>{confirmedCount} live photo{confirmedCount === 1 ? '' : 's'} in this event&apos;s shared gallery</>
+                    )}
                   </p>
                 </div>
                 <span className="badge badge-live self-start sm:self-auto">
@@ -630,7 +603,38 @@ function AppContent() {
                 </span>
               </div>
 
-              {(pendingMembers.length > 0 || pendingPhotos.length > 0) && (
+              {membershipRemoved && !canManage ? (
+                <div className="glass rounded-3xl p-8 sm:p-10 flex flex-col items-center text-center gap-4">
+                  <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/20 text-rose-300 flex items-center justify-center">
+                    <X className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-white">Access removed</h2>
+                    <p className="text-sm text-zinc-400 mt-2 max-w-md leading-relaxed">
+                      The host removed this account from <strong className="text-zinc-200">{selectedEvent.name}</strong>.
+                      The gallery is hidden. Ask the host to re-approve you from their members list if this was a mistake.
+                    </p>
+                  </div>
+                  <span className="badge badge-danger">Removed by host</span>
+                </div>
+              ) : waitingForApproval ? (
+                <div className="glass rounded-3xl p-8 sm:p-10 flex flex-col items-center text-center gap-4">
+                  <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/20 text-amber-300 flex items-center justify-center">
+                    <Clock className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-white">Waiting for host approval</h2>
+                    <p className="text-sm text-zinc-400 mt-2 max-w-md leading-relaxed">
+                      Your request to join <strong className="text-zinc-200">{selectedEvent.name}</strong> as{' '}
+                      <strong className="text-zinc-200">{selectedMember?.display_name || config.name || 'Guest'}</strong> was
+                      sent. This page checks automatically and opens the gallery as soon as the host approves you.
+                    </p>
+                  </div>
+                  <span className="badge badge-amber">Pending approval</span>
+                </div>
+              ) : (
+                <>
+              {canManage && (pendingMembers.length > 0 || pendingPhotos.length > 0) && (
                 <div className="glass rounded-3xl p-4 border border-amber-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-300 shrink-0">
@@ -672,30 +676,32 @@ function AppContent() {
                 </div>
               )}
 
-              <QrCard
-                eventName={selectedEvent.name}
-                joinToken={selectedEvent.join_token}
-                backendUrl={config.url}
-                backendKey={config.anonKey}
-              />
+              {canManage && (
+                <QrCard
+                  eventName={selectedEvent.name}
+                  joinToken={selectedEvent.join_token}
+                  backendUrl={config.url}
+                  backendKey={config.anonKey}
+                />
+              )}
 
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
-                <div className="xl:col-span-2 space-y-4">
+              <div className={canManage ? 'grid grid-cols-1 xl:grid-cols-3 gap-6 items-start' : 'space-y-4'}>
+                <div className={canManage ? 'xl:col-span-2 space-y-4' : 'space-y-4'}>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2 text-sm font-medium text-zinc-200">
-                      {tab === 'gallery' && (
+                      {(!canManage || tab === 'gallery') && (
                         <>
                           <Grid className="w-4 h-4 text-zinc-400" />
                           <span>Gallery ({photos.length})</span>
                         </>
                       )}
-                      {tab === 'members' && (
+                      {canManage && tab === 'members' && (
                         <>
                           <Users className="w-4 h-4 text-zinc-400" />
                           <span>Members ({members.length})</span>
                         </>
                       )}
-                      {tab === 'audit' && (
+                      {canManage && tab === 'audit' && (
                         <>
                           <History className="w-4 h-4 text-zinc-400" />
                           <span>Audit ({audit.length})</span>
@@ -703,7 +709,7 @@ function AppContent() {
                       )}
                     </div>
 
-                    {tab === 'gallery' && (
+                    {canManage && tab === 'gallery' && (
                       <div className="flex flex-wrap gap-1.5">
                         {(['all', 'pending', 'confirmed', 'hidden', 'removed'] as const).map((f) => (
                           <button
@@ -720,9 +726,9 @@ function AppContent() {
                   </div>
 
                   <div className="glass rounded-3xl p-5 min-h-[360px]">
-                    {tab === 'gallery' && (
+                    {(!canManage || tab === 'gallery') && (
                       <PhotoGrid
-                        photos={filteredPhotos}
+                        photos={canManage ? filteredPhotos : photos}
                         membersById={membersById}
                         thumbUrls={thumbUrls}
                         canModerate={canManage}
@@ -731,7 +737,7 @@ function AppContent() {
                       />
                     )}
 
-                    {tab === 'members' && (
+                    {canManage && tab === 'members' && (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left">
                           <thead>
@@ -831,7 +837,7 @@ function AppContent() {
                       </div>
                     )}
 
-                    {tab === 'audit' && (
+                    {canManage && tab === 'audit' && (
                       <div className="space-y-3">
                         {audit.map((a) => (
                           <div
@@ -857,6 +863,7 @@ function AppContent() {
                   </div>
                 </div>
 
+                {canManage && (
                 <div className="space-y-4">
                   <div className="glass rounded-3xl p-5 space-y-3 border border-amber-400/20">
                     <div className="flex items-center gap-2">
@@ -1011,7 +1018,10 @@ function AppContent() {
                     </div>
                   </div>
                 </div>
+                )}
               </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="glass rounded-3xl flex flex-col items-center justify-center py-20 px-6 text-center">
@@ -1019,14 +1029,24 @@ function AppContent() {
                 <Camera className="w-10 h-10 text-zinc-500" />
               </div>
               <h2 className="text-2xl font-bold text-white mb-2">
-                {loadingEvents ? 'Loading events…' : 'No Event Selected'}
+                {loadingEvents
+                  ? 'Loading events…'
+                  : events.length === 0
+                  ? isHostAccount
+                    ? 'No events yet'
+                    : 'Join your first event'
+                  : 'No Event Selected'}
               </h2>
-              <p className="text-zinc-400 max-w-sm text-sm mb-6">
+              <p className="text-zinc-400 max-w-sm text-sm mb-6 leading-relaxed">
                 {loadingEvents
                   ? 'Fetching your events from Amplify.'
-                  : 'Select an existing event from the sidebar or create a new one to manage QR invites and photos.'}
+                  : events.length === 0
+                  ? isHostAccount
+                    ? 'Create your first event to generate an invite QR code and start collecting photos.'
+                    : "Enter the invite code from your host in the 'Join an event' panel. Once you join, the event's shared gallery appears here."
+                  : 'Select an event from the sidebar to open its shared gallery.'}
               </p>
-              {!loadingEvents && (
+              {!loadingEvents && isHostAccount && (
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
@@ -1041,7 +1061,7 @@ function AppContent() {
         </section>
       </main>
 
-      {showCreateModal && (
+      {showCreateModal && isHostAccount && (
         <CreateEventModal onClose={() => setShowCreateModal(false)} onCreate={handleCreateEvent} />
       )}
 

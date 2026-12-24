@@ -64,6 +64,7 @@ class HomeViewModel(container: AppContainer) : ViewModel() {
 @Composable
 fun HomeScreen(
     events: List<EventEntity>,
+    canHost: Boolean,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
     onOpenEvent: (String) -> Unit,
@@ -101,13 +102,30 @@ fun HomeScreen(
                     Text("Everyone shoots.\nOne album.", style = MaterialTheme.typography.displaySmall, color = TextHi)
                 }
                 Column(Modifier.fillMaxWidth().background(Teal).padding(20.dp)) {
-                    Surface(
-                        onClick = onCreate, shape = RoundedCornerShape(50), color = TextHi, contentColor = Surface2
-                    ) {
-                        Text("Create an event", Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                    if (canHost) {
+                        Surface(
+                            onClick = onCreate, shape = RoundedCornerShape(50), color = TextHi, contentColor = Surface2
+                        ) {
+                            Text("Create an event", Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        SecondaryButton(text = "Join with QR or code", onClick = onJoin, icon = Icons.Outlined.QrCodeScanner, iconTint = TextHi)
+                    } else {
+                        // Guests are here to join someone else's event, so joining is the one clear action.
+                        Surface(
+                            onClick = onJoin, shape = RoundedCornerShape(50), color = TextHi, contentColor = Surface2
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = Surface2, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Join with QR or code", textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    SecondaryButton(text = "Join with QR or code", onClick = onJoin, icon = Icons.Outlined.QrCodeScanner, iconTint = TextHi)
                 }
             }
 
@@ -125,7 +143,11 @@ fun HomeScreen(
                 EmptyState(
                     icon = Icons.Outlined.Event,
                     title = "No events on this phone yet",
-                    body = "Create one as a host, or join a friend's event by scanning their QR code."
+                    body = if (canHost) {
+                        "Create one as a host, or join a friend's event by scanning their QR code."
+                    } else {
+                        "Join an event with your host's QR code or invite code. It will appear here once you're in."
+                    }
                 )
             } else {
                 events.forEach { event ->

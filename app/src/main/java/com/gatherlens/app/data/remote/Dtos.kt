@@ -86,6 +86,12 @@ data class JoinEventResult(
 )
 
 @Serializable
+data class AccountRoleDto(
+    // Unknown or missing values must never silently grant host capabilities.
+    @SerialName("account_type") val accountType: String = ""
+)
+
+@Serializable
 data class ErrorBody(
     val message: String? = null,
     val error: String? = null,

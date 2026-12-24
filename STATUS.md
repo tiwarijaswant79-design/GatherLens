@@ -6,6 +6,11 @@ Last local verification: 2026-12-24.
 
 - Amplify-native Android client (`data/remote/AmplifyBackend.kt`): Better Auth sign-up/sign-in/sign-out under `/auth`, session cookie in app-private prefs, bearer token refresh, PostgREST reads under `/rest`, security-definer RPC calls, base64 photo file upload/download.
 - Android auth screen and sign-out; sign-out clears local event/photo/job tables.
+- Self-service account roles (2026-12-24):
+  - Android first screen asks ordinary people only for name (sign-up), email and password. Backend URL/publishable key are build-time configuration and the backend editor is hidden in configured builds. New app sign-ups register with `register_account('guest')`; guest Home shows joining, not event creation.
+  - Website `AuthScreen` supports sign in and self-service registration as **Host / Admin** or **Guest / Customer**. Host accounts keep the management console; guest accounts get a read-only gallery, invite-code join, pending-approval waiting state and removed-access state.
+  - `migrations/20261224000002_account_roles.sql` adds `public.profiles(user_id, account_type)` with own-row RLS, `register_account(p_account_type)` and a guest guard in `create_event`. Accounts with no profile row (created before roles) keep host capabilities. Guests cannot moderate/manage through the UI, and `create_event` rejects them in SQL; creating events remains self-service for anyone who registers as a host.
+  - Role lookup distinguishes a missing profiles relation (legacy fallback to host) from network/server failures (surfaced as errors), and malformed profile rows never grant host.
 - Host-default approval rules: `require_member_approval` and `require_upload_approval` both default `true`.
 - Real member approval in SQL, Android and web admin:
   - `join_event` creates a pending member by default; pending guests are not persisted as local events and stay on a waiting screen that polls status.
@@ -20,21 +25,26 @@ Last local verification: 2026-12-24.
 - Moderation actions: approve/confirm/keep/restore -> confirmed; hide -> hidden; reject/remove -> removed. Audit actions `approve_photo`/`reject_photo` for pending uploads and `approve_member`/`reject_member`/`remove_member` for members.
 - Cloud event delete: `delete_event(p_event_id)` only deletes rows where `host_user_id = auth.uid()`, with FK cascades through members, moments, photos, `photo_files` and `audit_log`. Android host gets a confirm dialog and clears local rows after success; web admin confirms in a modal. Android sync clears its local cache if the cloud event no longer exists.
 - Audit log fetched in Android admin and web admin.
-- Web admin sign-in now preserves the auth user id across reloads, uses it to identify the exact member and strictly gates the destructive delete UI to the event creator, and signs out server-side on disconnect.
+- Website session config preserves the auth user id (auth response or JWT `sub` fallback), role and display name across reloads. It identifies the exact member, strictly gates host controls and the destructive delete UI, renders only read-only gallery controls for guests, and signs out server-side on disconnect.
 - Hosting config `amplify.jsonc` (root) builds `web-admin` into `web-admin/dist` with SPA fallback. GitHub workflow builds the debug APK from repository variables.
 - Supabase client/schema/function removed. Docs updated to the Amplify-native design.
 
 ## Local verification completed
 
-- Android `:app:testDebugUnitTest`: **11/11 tests pass** (`UtilTest`: invite token parsing, QR invite roundtrip, legacy params, HTTPS URL normalization, byte/time helpers, pHash Hamming, pending-state semantics).
-- Android `:app:assembleDebug`: **BUILD SUCCESSFUL**; APK copied to `releases/GatherLens-debug.apk` (debug-signed, version 0.2.0).
+- Android `:app:testDebugUnitTest`: **14/14 tests pass** (`UtilTest`: previous coverage plus role parsing, legacy fallback and malformed-profile handling).
+- Android `:app:assembleDebug`: **BUILD SUCCESSFUL**; debug APK at `app/build/outputs/apk/debug/app-debug.apk` (debug-signed, version 0.2.0; local build has no baked-in backend values, so it exposes the developer backend editor).
 - Web admin `npm run build` (`tsc -b && vite build`): **passes**; output `web-admin/dist`.
+
+## Backend reality check (Cloudflare claim)
+
+On 2026-12-24 the reported move from AWS to Cloudflare could not be found. This checkout, `origin/main`, other local GatherLens checkouts and the GitHub repository contain no Cloudflare Worker, Wrangler config, D1/R2 binding or `/auth` + `/rest` replacement; clients, workflow and docs all still target the Amplify-native contract above. A read-only check of the signed-in Cloudflare account found no deployed Workers or Pages projects. The account-role changes are therefore implemented and verified only against the Amplify contract. They are **not integrated with Cloudflare**, and no Cloudflare backend migration is claimed here. If a Cloudflare backend exists elsewhere, supply its path/branch or API contract before aligning clients and migrations.
 
 ## Not verified / external follow-up required
 
 - **AWS Amplify production deployment** (`o23bu8h5z3`): previously reported failed. This environment has no AWS credentials, CLI session or Amplify logs, so the failure cause and any later deployment were not checked. Do not treat the cloud backend or web hosting as live-certified from this workspace.
-- **SQL migrations against live database**: neither migration has been executed/verified here. `psql`/DB credentials are unavailable.
-- **Live auth/data calls**: Better Auth endpoints (`/auth/sign-in/email`, `/auth/sign-up/email`, `/auth/token`, `/auth/sign-out`) and PostgREST `/rest/rpc/*` behavior depend on the deployed backend; not exercised against a live URL.
+- **SQL migrations against live database**: none of the three migrations (including `20261224000002_account_roles.sql`) has been executed/verified here. `psql`/DB credentials are unavailable. New role registration and the guest `create_event` guard do not work until the account-role migration is applied.
+- **Live auth/data calls**: Better Auth endpoints (`/auth/sign-in/email`, `/auth/sign-up/email`, `/auth/token`, `/auth/sign-out`) and PostgREST `/rest/rpc/*` behavior depend on the deployed backend; not exercised against a live URL. In particular website/Android registration role persistence, guest join/pending-to-gallery polling and guest event-creation rejection were not run against a live backend.
+- **Cleanup edge case before migration**: if Better Auth account creation succeeds but `register_account` fails (for example the migration is not yet applied), the auth account remains. Because accounts without a profile row are treated as legacy hosts, such an account would be host-capable after a later sign-in until its `profiles` row is written. Apply the migration before opening registration.
 - **Two-device / emulator run**: no emulator or device attached. UI flows are compile-verified only, not manually exercised.
 - **Email verification**: if the backend requires email verification, sign-up returns without a session and Android shows a message to verify then sign in; this flow was not tested live.
 - **CloudWatch/Amplify console logs**: app requests are logged by the backend/logging facility, and per-event actions are in `audit_log`; console log access was not available for verification.

@@ -4,6 +4,20 @@
 
 The working tree replaces the earlier Supabase prototype with an Amplify-native backend contract: Better Auth `/auth`, PostgREST-compatible `/rest`, Postgres migrations owned by this repo, and only the publishable key in clients. Supabase schema/client/Edge Function and related tests were deleted. This avoids maintaining two auth/data stacks in one app.
 
+### Cloudflare check (2026-12-24)
+
+The requested Cloudflare reconciliation found no Cloudflare implementation in this repo, `origin/main`, other local GatherLens checkouts or GitHub, and no deployed Worker/Pages project in the signed-in Cloudflare account. The backend remains the Amplify-native `/auth` + `/rest` contract. Do not invent or claim a Cloudflare adapter until the actual Worker/API contract is available.
+
+## Account roles and self-service registration
+
+- Global account role is stored in `public.profiles.account_type` (`host` or `guest`), separate from an event-scoped `members.role`.
+- `host` / admin accounts register on the website and can create events. `guest` / customer accounts can register on the website or in Android, join events, shoot in Android and view galleries.
+- Android sign-up always calls `register_account('guest')`; hosting registration is website-only. An app sign-up only activates the local session after the role RPC succeeds.
+- Host registration is self-service and not admin-approved in this MVP. The role is an experience/product boundary, not a security boundary against a user deliberately calling `register_account('host')`. Server authorization for event management still comes from active event membership (`is_host`), and event deletion from creator identity.
+- Accounts with no profile row keep host capabilities so existing hosts survive the migration. Only a missing `profiles` relation or an empty result triggers this legacy fallback; transient/network/server failures are shown as errors. If a role row exists but is malformed, it is treated as guest, never host.
+- `create_event` checks the caller's profile and rejects explicit `guest` accounts in SQL. Hiding the button in Android/website is only UX; the RPC is the authority.
+- Website guests are read-only: no create, approval, moderation, policy, audit, QR or delete controls. Pending guests see a waiting card; removed guests see an access-removed card. RLS still enforces actual data access.
+
 ## Identity and authorization
 
 - Every RPC and RLS policy is anchored to `auth.uid()` from the bearer token; clients do not pass an arbitrary actor id to privileged RPCs.
@@ -33,9 +47,9 @@ Photo bytes (original and thumbnail JPEG) are stored base64-encoded in Postgres 
 
 The Amplify-native rewrite uses short polling (Android gallery 4 s, approvals 5 s, web admin detail 6 s) rather than a realtime websocket. This reduces integration surface and keeps refresh behavior deterministic; latency is up to a few seconds.
 
-## Web admin auth
+## Website auth and role-aware console
 
-The admin console signs in with the same Amplify email/password account flow, keeps the user id in saved config, and resolves the acting member by `user_id`. Destructive cloud delete visibility is strictly gated by creator identity; server SQL remains the authority. Sign-out calls `/auth/sign-out` and clears saved config even if the network call fails.
+The website registers/signs in with the same Amplify email/password accounts. Sign-up chooses Host/Admin or Guest/Customer and calls `register_account`; sign-in reads the role from `profiles`. Saved config keeps user id (auth response, or JWT `sub` as a UI fallback), role and display name so reloads keep the correct experience. Host/Admin accounts get the management console for events they own/host or co-host. Guest/Customer accounts and host accounts viewing someone else's event get a read-only gallery and can join by invite code. Destructive cloud delete visibility is strictly gated by creator identity; server SQL remains the authority. Sign-out calls `/auth/sign-out` and clears saved config even if the network call fails.
 
 ## Deferred / not implemented
 

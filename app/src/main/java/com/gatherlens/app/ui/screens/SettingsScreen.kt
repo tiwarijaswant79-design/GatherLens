@@ -31,6 +31,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.gatherlens.app.AppContainer
+import com.gatherlens.app.BuildConfig
 import com.gatherlens.app.data.remote.normalizeBackendUrl
 import com.gatherlens.app.ui.components.GatherLensCard
 import com.gatherlens.app.ui.components.GatherLensTextField
@@ -161,6 +162,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, account: @Composable () -> Unit = {}) {
     val deviceId by vm.deviceId.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    // Official builds already carry the server connection; only a developer build
+    // without baked-in values should ever expose URL/key fields.
+    val showBackendEditor = BuildConfig.AMPLIFY_BACKEND_URL.isBlank() || BuildConfig.AMPLIFY_BACKEND_PUBLISHABLE_KEY.isBlank()
 
     LaunchedEffect(Unit) {
         vm.messages.collect { snackbarHostState.showSnackbar(it) }
@@ -176,54 +180,56 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, account: @Composab
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
         ) {
-            GatherLensTopBar(title = "Settings", subtitle = "Backend, profile & storage", onBack = onBack)
+            GatherLensTopBar(title = "Settings", subtitle = "Profile, storage & uploads", onBack = onBack)
             Column(Modifier.padding(horizontal = 20.dp)) {
 
                 account()
 
-                SectionTitle("AWS Amplify backend")
-                GatherLensCard {
-                    GatherLensTextField(
-                        value = vm.url,
-                        onValueChange = { vm.url = it },
-                        label = "Backend URL",
-                        placeholder = "Backend URL from your deployment"
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    GatherLensTextField(
-                        value = vm.anonKey,
-                        onValueChange = { vm.anonKey = it },
-                        label = "Publishable key",
-                        placeholder = "Publishable key value"
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Run aws amplifygen3 deployment get --output json and copy AMPLIFY_BACKEND_URL and AMPLIFY_BACKEND_PUBLISHABLE_KEY.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextLo
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    ErrorBanner(vm.error)
-                    vm.status?.let { ok ->
+                if (showBackendEditor) {
+                    SectionTitle("AWS Amplify backend (developer build)")
+                    GatherLensCard {
+                        GatherLensTextField(
+                            value = vm.url,
+                            onValueChange = { vm.url = it },
+                            label = "Backend URL",
+                            placeholder = "Backend URL from your deployment"
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        GatherLensTextField(
+                            value = vm.anonKey,
+                            onValueChange = { vm.anonKey = it },
+                            label = "Publishable key",
+                            placeholder = "Publishable key value"
+                        )
                         Spacer(Modifier.height(8.dp))
-                        Surface(shape = MaterialTheme.shapes.medium, color = LiveGreen.copy(alpha = 0.14f), contentColor = LiveGreen) {
-                            Text(ok, modifier = Modifier.fillMaxWidth().padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "This build was compiled without a server connection. For normal use, install a build that includes AMPLIFY_BACKEND_URL and AMPLIFY_BACKEND_PUBLISHABLE_KEY; people using the app never need to enter these.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextLo
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        ErrorBanner(vm.error)
+                        vm.status?.let { ok ->
+                            Spacer(Modifier.height(8.dp))
+                            Surface(shape = MaterialTheme.shapes.medium, color = LiveGreen.copy(alpha = 0.14f), contentColor = LiveGreen) {
+                                Text(ok, modifier = Modifier.fillMaxWidth().padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton(
-                            text = if (vm.saving) "Saving..." else "Save & test",
-                            onClick = { vm.saveBackend() },
-                            loading = vm.saving,
-                            modifier = Modifier.weight(1f)
-                        )
-                        SecondaryButton(
-                            text = if (vm.testing) "Testing..." else "Test",
-                            onClick = { vm.testConnection() },
-                            enabled = !vm.testing,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PrimaryButton(
+                                text = if (vm.saving) "Saving..." else "Save & test",
+                                onClick = { vm.saveBackend() },
+                                loading = vm.saving,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SecondaryButton(
+                                text = if (vm.testing) "Testing..." else "Test",
+                                onClick = { vm.testConnection() },
+                                enabled = !vm.testing,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 

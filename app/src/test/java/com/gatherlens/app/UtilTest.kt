@@ -2,6 +2,11 @@ package com.gatherlens.app
 
 import com.gatherlens.app.data.PhotoProcessor
 import com.gatherlens.app.data.local.PhotoStatus
+import com.gatherlens.app.data.local.ROLE_GUEST
+import com.gatherlens.app.data.local.ROLE_HOST
+import com.gatherlens.app.data.remote.AccountRoleDto
+import com.gatherlens.app.data.remote.accountRoleFromProfileRows
+import com.gatherlens.app.data.remote.isMissingProfilesTableMessage
 import com.gatherlens.app.data.remote.normalizeBackendUrl
 import com.gatherlens.app.util.buildInviteUri
 import com.gatherlens.app.util.formatBytes
@@ -73,6 +78,27 @@ class UtilTest {
         assertNull(normalizeBackendUrl("http://backend.example.test"))
         assertNull(normalizeBackendUrl("https://backend.example.test/?query=1"))
         assertNull(normalizeBackendUrl("not a url"))
+    }
+
+    @Test fun existingProfileControlsAccountRole() {
+        assertEquals(ROLE_GUEST, accountRoleFromProfileRows(listOf(AccountRoleDto("guest"))))
+        assertEquals(ROLE_HOST, accountRoleFromProfileRows(listOf(AccountRoleDto("host"))))
+    }
+
+    @Test fun missingProfileKeepsLegacyHostButMalformedProfileDoesNot() {
+        assertEquals(ROLE_HOST, accountRoleFromProfileRows(emptyList()))
+        assertEquals(ROLE_GUEST, accountRoleFromProfileRows(listOf(AccountRoleDto())))
+        assertEquals(ROLE_GUEST, accountRoleFromProfileRows(listOf(AccountRoleDto("unexpected"))))
+    }
+
+    @Test fun onlyMissingProfilesRelationUsesLegacyFallback() {
+        assertTrue(isMissingProfilesTableMessage("relation \"public.profiles\" does not exist"))
+        assertTrue(isMissingProfilesTableMessage("Could not find the table 'public.profiles' in the schema cache"))
+        assertTrue(isMissingProfilesTableMessage("ERROR: undefined table profiles"))
+        assertFalse(isMissingProfilesTableMessage("Network unavailable"))
+        assertFalse(isMissingProfilesTableMessage("Request failed (503)"))
+        assertFalse(isMissingProfilesTableMessage("permission denied for table profiles"))
+        assertFalse(isMissingProfilesTableMessage("JWT expired"))
     }
 
     @Test fun pendingUploadStatesAreDistinctFromApprovalWait() {

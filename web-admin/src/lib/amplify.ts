@@ -1,8 +1,28 @@
+/** Host/admin accounts manage events. Guest/customer accounts join and view galleries. */
+export type AccountType = 'host' | 'guest';
+
 export interface BackendConfig {
   url: string;
   anonKey: string;
   /** Signed-in Amplify auth user id, when the sign-in response supplied it. */
   userId?: string;
+  /** Account role saved at registration. Older saved configs were host-only. */
+  accountType?: AccountType;
+  /** Display name from registration/sign-in, used when joining an event. */
+  name?: string;
+}
+
+interface AuthUserDto {
+  id?: string;
+  name?: string;
+  email?: string;
+}
+
+export interface JoinEventResult {
+  event: EventDto;
+  member: MemberDto;
+  moments?: MomentDto[];
+  host_name?: string | null;
 }
 
 export interface EventDto {
@@ -118,15 +138,58 @@ export function buildInviteUri(token: string, backendUrl: string, backendKey: st
   return `gatherlens://join?${params.toString()}`;
 }
 
+/** Accepts a plain invite code or a pasted gatherlens://join?invite=… link. */
+/** True only when the backend predates the account-role migration. */
+export function isMissingProfilesSchemaError(error: unknown): boolean {
+  const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return (
+    message.includes('profiles') &&
+    (message.includes('does not exist') ||
+      message.includes('could not find') ||
+      message.includes('schema cache') ||
+      message.includes('undefined table'))
+  );
+}
+
+/** UI-only fallback for identifying the signed-in member when the auth body omits user.id. */
+function jwtSubject(token: string): string | null {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))) as { sub?: unknown };
+    return typeof decoded.sub === 'string' && decoded.sub ? decoded.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+export function inviteCodeFromInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const url = new URL(trimmed);
+    const invite = url.searchParams.get('invite') ?? url.searchParams.get('token');
+    if (invite) return invite.trim();
+  } catch {
+    // Not a URL, treat as a plain code.
+  }
+  return trimmed;
+}
+
 export class AmplifyAdminClient {
   readonly baseUrl: string;
   readonly apiKey: string;
   userId: string | null;
+  accountType: AccountType;
+  displayName: string;
 
   constructor(config: BackendConfig) {
     this.baseUrl = config.url.trim().replace(/\/+$/, '');
     this.apiKey = config.anonKey.trim();
     this.userId = config.userId ?? null;
+    this.accountType = config.accountType === 'guest' ? 'guest' : 'host';
+    this.displayName = config.name ?? '';
   }
 
   private token: string | null = null;
@@ -153,16 +216,68 @@ export class AmplifyAdminClient {
     return (text.trim() ? JSON.parse(text) : null) as T;
   }
 
+  private applyUser(user?: AuthUserDto): void {
+    if (user?.id) this.userId = user.id;
+    if (user?.name) this.displayName = user.name;
+  }
+
   async signIn(email: string, password: string): Promise<void> {
-    const signedIn = await this.parse<{ user?: { id?: string } } | null>(
+    const signedIn = await this.parse<{ user?: AuthUserDto } | null>(
       await this.call('/auth/sign-in/email', {
         method: 'POST',
         credentials: 'include',
         body: JSON.stringify({ email, password }),
       })
     );
-    if (signedIn?.user?.id) this.userId = signedIn.user.id;
+    this.applyUser(signedIn?.user);
     await this.refreshToken();
+    this.accountType = await this.resolveAccountType();
+  }
+
+  /**
+   * Self-service registration from the website. Better Auth creates the user and
+   * session cookie, then register_account stores the chosen host/guest role.
+   */
+  async signUp(email: string, password: string, name: string, accountType: AccountType): Promise<void> {
+    const signedUp = await this.parse<{ user?: AuthUserDto } | null>(
+      await this.call('/auth/sign-up/email', {
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ email, password, name }),
+      })
+    );
+    this.applyUser(signedUp?.user);
+    if (!this.displayName) this.displayName = name;
+    await this.refreshToken();
+    try {
+      await this.rpc<{ account_type?: string }>('register_account', { p_account_type: accountType });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Unknown error';
+      throw new Error(
+        `Your sign-in was created, but the ${accountType === 'host' ? 'host' : 'guest'} role could not be saved (${detail}). ` +
+          'Apply the latest GatherLens database migration, then sign in again.'
+      );
+    }
+    this.accountType = accountType;
+  }
+
+  /**
+   * Reads this account's role. No row means a legacy account (host-capable), or
+   * an older backend without the profiles migration. Network/server errors are
+   * surfaced instead of silently turning a guest into a host console.
+   */
+  private async resolveAccountType(): Promise<AccountType> {
+    let rows: { account_type?: string }[] | null;
+    try {
+      rows = await this.request<{ account_type?: string }[]>('/rest/profiles?select=account_type&limit=1');
+    } catch (err) {
+      if (isMissingProfilesSchemaError(err)) return 'host';
+      throw err;
+    }
+    const row = rows?.[0];
+    if (!row) return 'host';
+    // Unknown/malformed values on an existing profile are never treated as host.
+    return row.account_type === 'host' ? 'host' : 'guest';
   }
 
   async signOut(): Promise<void> {
@@ -178,6 +293,7 @@ export class AmplifyAdminClient {
   private async refreshToken(): Promise<void> {
     const data = await this.parse<{ token: string }>(await this.call('/auth/token', { credentials: 'include' }));
     this.token = data.token;
+    if (!this.userId) this.userId = jwtSubject(data.token);
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -222,6 +338,16 @@ export class AmplifyAdminClient {
     return this.request<AuditDto[]>(
       `/rest/audit_log?select=*&event_id=eq.${encodeURIComponent(eventId)}&order=at.desc&limit=${limit}`
     );
+  }
+
+  /** Guest/customer joins an event using the invite code shared by the host. */
+  async joinEvent(joinToken: string, displayName: string): Promise<JoinEventResult> {
+    const result = await this.rpc<JoinEventResult>('join_event', {
+      p_token: joinToken.trim(),
+      p_display_name: displayName.trim() || 'Guest',
+      p_device_id: 'web-guest',
+    });
+    return { ...result, event: withHostId(result.event) };
   }
 
   async createEvent(input: CreateEventInput): Promise<CreateEventResult> {

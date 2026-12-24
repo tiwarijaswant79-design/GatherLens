@@ -1,7 +1,10 @@
 package com.gatherlens.app.data.remote
 
 import com.gatherlens.app.data.local.BackendConfig
+import com.gatherlens.app.data.local.ROLE_GUEST
+import com.gatherlens.app.data.local.ROLE_HOST
 import com.gatherlens.app.data.local.SessionStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -37,6 +40,25 @@ fun normalizeBackendUrl(raw: String): String? {
 }
 
 /**
+ * Resolves the local UI role from the signed-in user's profile rows.
+ * - no row: legacy account, keep host capabilities;
+ * - explicit "host": host;
+ * - anything else (including a malformed or missing field): guest.
+ */
+internal fun accountRoleFromProfileRows(rows: List<AccountRoleDto>): String {
+    val row = rows.firstOrNull() ?: return ROLE_HOST
+    return if (row.accountType == ROLE_HOST) ROLE_HOST else ROLE_GUEST
+}
+
+/** Only a missing profiles relation should fall back to the pre-roles behaviour. */
+internal fun isMissingProfilesTableMessage(message: String): Boolean {
+    val text = message.lowercase()
+    val missingRelation = "does not exist" in text || "could not find" in text ||
+        "schema cache" in text || "undefined table" in text
+    return "profiles" in text && missingRelation
+}
+
+/**
  * Client for the AWS Amplify backend: Better Auth under /auth and the
  * PostgREST-compatible data API under /rest. Only the publishable key is on the
  * device; row-level security decides what the signed-in user can reach.
@@ -53,19 +75,68 @@ class AmplifyBackend(
 
     // ---------------------------------------------------------------- auth
 
-    suspend fun signUp(email: String, password: String, name: String) = authenticate(
-        "sign-up/email",
-        buildJsonObject { put("email", email); put("password", password); put("name", name) },
-        email
-    )
+    /**
+     * Self-service app registration is for customers/guests: they can join
+     * events, shoot and view galleries. Hosting accounts register on the website.
+     * The session only becomes active after the guest role is saved, so a failed
+     * setup stays on the auth screen with a readable error.
+     */
+    suspend fun signUp(email: String, password: String, name: String) {
+        val cookie = authenticate(
+            "sign-up/email",
+            buildJsonObject { put("email", email); put("password", password); put("name", name) }
+        )
+        session.token = fetchToken(cookie)
+        try {
+            rpc("register_account", buildJsonObject { put("p_account_type", ROLE_GUEST) })
+        } catch (e: CancellationException) {
+            session.token = null
+            throw e
+        } catch (e: Exception) {
+            session.token = null
+            throw BackendException(
+                500,
+                "Your account was created, but GatherLens could not finish setting up your guest profile " +
+                    "(${e.message ?: "unknown error"}). Please try again once the server is updated, or contact support."
+            )
+        }
+        session.save(baseUrl, email, cookie, ROLE_GUEST)
+    }
 
-    suspend fun signIn(email: String, password: String) = authenticate(
-        "sign-in/email",
-        buildJsonObject { put("email", email); put("password", password) },
-        email
-    )
+    suspend fun signIn(email: String, password: String) {
+        val cookie = authenticate(
+            "sign-in/email",
+            buildJsonObject { put("email", email); put("password", password) }
+        )
+        session.token = fetchToken(cookie)
+        val role = try {
+            fetchAccountType()
+        } catch (e: Exception) {
+            // Do not leave a half-authenticated session behind if the role lookup failed.
+            session.token = null
+            throw e
+        }
+        session.save(baseUrl, email, cookie, role)
+    }
 
-    private suspend fun authenticate(path: String, body: JsonObject, email: String) = withContext(Dispatchers.IO) {
+    /**
+     * Only an existing row is trusted for the role. A missing row means a legacy
+     * account (host-capable), or an older deployment without the profiles migration;
+     * in both cases the original host experience is preserved. Network/server errors
+     * are rethrown instead of being mistaken for a legacy account.
+     */
+    private suspend fun fetchAccountType(): String {
+        val rows = try {
+            getList<AccountRoleDto>("profiles?select=account_type&limit=1")
+        } catch (e: BackendException) {
+            if (isMissingProfilesTableMessage(e.message)) return ROLE_HOST
+            throw e
+        }
+        return accountRoleFromProfileRows(rows)
+    }
+
+    /** Returns the auth session cookie without activating the local session yet. */
+    private suspend fun authenticate(path: String, body: JsonObject): String = withContext(Dispatchers.IO) {
         val req = base("$baseUrl/auth/$path").post(body.toString().toRequestBody(jsonMedia)).build()
         http.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
@@ -75,9 +146,14 @@ class AmplifyBackend(
                 .filter { it.substringAfter('=').isNotBlank() }
                 .joinToString("; ")
             if (cookie.isBlank()) throw BackendException(
-                401, "Account created, but no session started. Check your email for a verification link, then sign in."
+                401,
+                if (path.startsWith("sign-up")) {
+                    "Account created, but no session started. Check your email for a verification link, then sign in."
+                } else {
+                    "Could not start a session. Please try signing in again."
+                }
             )
-            session.save(baseUrl, email, cookie)
+            cookie
         }
     }
 
@@ -90,18 +166,22 @@ class AmplifyBackend(
         session.clear()
     }
 
+    private suspend fun fetchToken(cookie: String): String {
+        val text = execute(base("$baseUrl/auth/token").header("Cookie", cookie).get().build())
+        return runCatching {
+            json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull() ?: throw BackendException(401, "Please sign in again.")
+    }
+
     private suspend fun token(): String {
         session.token?.let { return it }
         val cookie = session.cookieFor(baseUrl) ?: throw BackendException(401, "Please sign in again.")
-        val text = try {
-            execute(base("$baseUrl/auth/token").header("Cookie", cookie).get().build())
+        val token = try {
+            fetchToken(cookie)
         } catch (e: BackendException) {
             if (e.code == 401) session.clear()
             throw e
         }
-        val token = runCatching {
-            json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull
-        }.getOrNull() ?: throw BackendException(401, "Please sign in again.")
         session.token = token
         return token
     }

@@ -13,6 +13,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.gatherlens.app.AppContainer
+import com.gatherlens.app.data.local.ROLE_HOST
 import com.gatherlens.app.ui.screens.AccountCard
 import com.gatherlens.app.ui.screens.AdminScreen
 import com.gatherlens.app.ui.screens.ApprovalsSection
@@ -49,10 +50,12 @@ private val eventArg = listOf(navArgument("eventId") { type = NavType.StringType
 @Composable
 fun GatherLensNavHost(container: AppContainer, initialInvite: String? = null) {
     val signedIn by container.session.signedIn.collectAsStateWithLifecycle()
+    val accountType by container.session.accountType.collectAsStateWithLifecycle()
     if (!signedIn) {
         AuthScreen(container)
         return
     }
+    val canHost = accountType == ROLE_HOST
     val nav = rememberNavController()
     val startDestination = if (initialInvite.isNullOrBlank()) ROUTE_HOME else ROUTE_JOIN
 
@@ -64,6 +67,7 @@ fun GatherLensNavHost(container: AppContainer, initialInvite: String? = null) {
             val events by vm.events.collectAsStateWithLifecycle()
             HomeScreen(
                 events = events,
+                canHost = canHost,
                 onCreate = { nav.navigate(ROUTE_CREATE) },
                 onJoin = { nav.navigate(ROUTE_JOIN) },
                 onOpenEvent = { id -> nav.navigate("event/$id") },
