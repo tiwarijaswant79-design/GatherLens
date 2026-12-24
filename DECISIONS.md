@@ -6,7 +6,12 @@ The working tree replaces the earlier Supabase prototype with an Amplify-native 
 
 ### Cloudflare check (2026-12-24)
 
-The requested Cloudflare reconciliation found no Cloudflare implementation in this repo, `origin/main`, other local GatherLens checkouts or GitHub, and no deployed Worker/Pages project in the signed-in Cloudflare account. The backend remains the Amplify-native `/auth` + `/rest` contract. Do not invent or claim a Cloudflare adapter until the actual Worker/API contract is available.
+The requested Cloudflare reconciliation found:
+- `wrangler.toml` added in commit `7302ed5`: a **Cloudflare Pages deployment config only** — it configures `npm run build --prefix web-admin` and sets `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY` as Pages environment variables. It does NOT provide a Cloudflare Workers/D1/R2 backend.
+- No Cloudflare Worker, D1 database, R2 bucket, or `/auth` + `/rest` replacement exists in this repo, `origin/main`, other local GatherLens checkouts, or the signed-in Cloudflare account.
+- The backend remains the **Amplify-native** `/auth` + `/rest` PostgREST-compatible Postgres contract.
+
+Do not invent or claim a Cloudflare adapter until the actual Worker/API contract is available. The account-role changes are implemented against the Amplify contract.
 
 ## Account roles and self-service registration
 

@@ -37,7 +37,15 @@ Last local verification: 2026-12-24.
 
 ## Backend reality check (Cloudflare claim)
 
-On 2026-12-24 the reported move from AWS to Cloudflare could not be found. This checkout, `origin/main`, other local GatherLens checkouts and the GitHub repository contain no Cloudflare Worker, Wrangler config, D1/R2 binding or `/auth` + `/rest` replacement; clients, workflow and docs all still target the Amplify-native contract above. A read-only check of the signed-in Cloudflare account found no deployed Workers or Pages projects. The account-role changes are therefore implemented and verified only against the Amplify contract. They are **not integrated with Cloudflare**, and no Cloudflare backend migration is claimed here. If a Cloudflare backend exists elsewhere, supply its path/branch or API contract before aligning clients and migrations.
+On 2026-12-24 the reported "move from AWS to Cloudflare" was examined against:
+- This repo `origin/main` at `cc34c33` and the local working tree
+- Other local GatherLens checkouts (`GatherLens` at `f6d3f9d`, `GatherLens_Dev` at `cc34c33`)
+- The GitHub repository `tiwarijaswant79-design/GatherLens` (6 usual repos, no Cloudflare repo)
+- A read-only check of the signed-in Cloudflare account (no deployed Workers/Pages projects)
+
+**Result:** No Cloudflare Worker, Wrangler config beyond `wrangler.toml`, D1 database, or R2 bucket was found in any of these locations. The `/auth` + `/rest` PostgREST-over-Postgres contract is unchanged. The `wrangler.toml` added in commit `7302ed5` is a **Cloudflare Pages deployment configuration only** — it tells Cloudflare to build `web-admin/dist` via `npm run build --prefix web-admin` and set `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY` as Pages environment variables. It does NOT replace the Amplify backend with a Cloudflare Workers/D1/R2 implementation.
+
+The account-role changes (migration `20261224000002_account_roles.sql`, role persistence in Android `SessionStore`, website `register_account` / `resolveAccountType`) are implemented and verified against the **Amplify-native contract only**. They are **not** a Cloudflare backend migration. If a Cloudflare Worker backend exists elsewhere, supply its path/branch or API contract before aligning clients and migrations.
 
 ## Not verified / external follow-up required
 

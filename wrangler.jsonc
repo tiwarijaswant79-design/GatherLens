@@ -1,0 +1,8 @@
+{
+  "name": "gatherlens",
+  "compatibility_date": "2026-12-17",
+  "assets": {
+    "directory": "./web-admin/dist",
+    "not_found_handling": "single-page-application"
+  }
+}
