@@ -18,3 +18,5 @@ Private event camera for Android and a web dashboard for hosts and guests. Creat
 Run npm ci, npm ci --prefix web-admin, npm run check to verify source. Run npm run deploy to publish. Rebuild Android from source using the existing GitHub Actions workflow; don't reuse the original stale APK.
 
 Historical Amplify documentation resides in docs/legacy and does not describe the current deployment.
+
+website ->https://gatherlens.ather-ens--ev.workers.dev/
