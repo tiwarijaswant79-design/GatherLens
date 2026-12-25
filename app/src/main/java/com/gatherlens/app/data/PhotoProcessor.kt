@@ -18,7 +18,7 @@ class PhotoProcessor {
 
     data class Processed(
         val fullJpeg: ByteArray,
-        val thumbJpeg: ByteArray // WebP thumbnail bytes; logical legacy .jpg path retained,
+        val thumbJpeg: ByteArray, // WebP thumbnail bytes; logical legacy .jpg path retained
         val width: Int,
         val height: Int,
         val sha256: String,
