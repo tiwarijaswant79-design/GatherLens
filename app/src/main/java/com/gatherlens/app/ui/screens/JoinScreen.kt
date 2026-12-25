@@ -74,7 +74,7 @@ class JoinViewModel(private val container: AppContainer, initialInvite: String? 
     fun onScanned(raw: String) {
         scanning = false
         val parsed = parseInviteQr(raw)
-        tokenInput = if (parsed.hasBackend) raw.trim() else parsed.token
+        tokenInput = parsed.token
         error = null
     }
 

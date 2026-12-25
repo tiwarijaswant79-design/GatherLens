@@ -6,8 +6,7 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      AMPLIFY_BACKEND_URL: ${{ vars.AMPLIFY_BACKEND_URL }}
-      AMPLIFY_BACKEND_PUBLISHABLE_KEY: ${{ vars.AMPLIFY_BACKEND_PUBLISHABLE_KEY }}
+      CLOUDFLARE_BACKEND_URL: ${{ vars.CLOUDFLARE_BACKEND_URL || 'https://gatherlens.ather-ens--ev.workers.dev' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

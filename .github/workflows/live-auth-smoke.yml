@@ -1,0 +1,17 @@
+name: Live Cloudflare auth smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-auth:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_BACKEND_URL: ${{ vars.CLOUDFLARE_BACKEND_URL || 'https://gatherlens.ather-ens--ev.workers.dev' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Register and sign in to existing Worker
+        run: node scripts/live-auth-smoke.mjs

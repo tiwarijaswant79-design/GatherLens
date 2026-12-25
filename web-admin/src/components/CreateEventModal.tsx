@@ -1,6 +1,6 @@
 import { useState, FormEvent } from 'react';
 import { X } from 'lucide-react';
-import { CreateEventInput } from '../lib/amplify';
+import { CreateEventInput } from '../lib/cloudflare';
 
 interface CreateEventModalProps {
   onClose: () => void;

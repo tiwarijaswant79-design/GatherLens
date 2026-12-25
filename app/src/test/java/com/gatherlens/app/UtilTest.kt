@@ -54,21 +54,15 @@ class UtilTest {
         assertNull(parseIsoMillis(""))
     }
 
-    @Test fun inviteRoundTripCarriesBackendForGuestQr() {
-        val uri = buildInviteUri("AbC123xYz", "https://backend.example.test/rest/", "pk test/+?&")
-        val parsed = parseInviteQr(uri)
-        assertEquals("AbC123xYz", parsed.token)
-        assertEquals("https://backend.example.test/rest", parsed.backendUrl)
-        assertEquals("pk test/+?&", parsed.backendKey)
-        assertTrue(parsed.hasBackend)
+    @Test fun inviteRoundTripCarriesOnlyToken() {
+        val uri = buildInviteUri("AbC123xYz")
+        assertEquals("gatherlens://join?invite=AbC123xYz", uri)
+        assertEquals("AbC123xYz", parseInviteQr(uri).token)
     }
 
-    @Test fun parseInviteReadsLegacyUrlParamsAndRawToken() {
-        val legacy = parseInviteQr("gatherlens://join?invite=abc123&supabase_url=https%3A%2F%2Flegacy.test&anon_key=key")
+    @Test fun parseInviteIgnoresLegacyEndpointAndKey() {
+        val legacy = parseInviteQr("gatherlens://join?invite=abc123&url=https%3A%2F%2Flegacy.test&anon=key")
         assertEquals("abc123", legacy.token)
-        assertEquals("https://legacy.test", legacy.backendUrl)
-        assertEquals("key", legacy.backendKey)
-        assertFalse(parseInviteQr("plain-code-123").hasBackend)
         assertEquals("plain-code-123", parseInviteQr("plain-code-123").token)
     }
 
@@ -78,6 +72,9 @@ class UtilTest {
         assertNull(normalizeBackendUrl("http://backend.example.test"))
         assertNull(normalizeBackendUrl("https://backend.example.test/?query=1"))
         assertNull(normalizeBackendUrl("not a url"))
+        assertNull(normalizeBackendUrl("https://example.amplifyapp.com"))
+        assertNull(normalizeBackendUrl("https://user@example.test"))
+        assertNull(normalizeBackendUrl("https://example.test/unexpected"))
     }
 
     @Test fun existingProfileControlsAccountRole() {

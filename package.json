@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "deploy": "npm ci --prefix web-admin && npm run build --prefix web-admin && wrangler deploy",
-    "test": "node --test tests/worker.test.mjs",
+    "test": "node --test tests/worker.test.mjs tests/web-client.test.mjs",
     "build": "npm run build --prefix web-admin",
     "check": "node --check worker/index.js && npm test && npm run build && wrangler deploy --dry-run",
     "smoke": "node scripts/smoke.mjs",

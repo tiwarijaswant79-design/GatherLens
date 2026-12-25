@@ -3,7 +3,9 @@ package com.gatherlens.app.data.remote
 import com.gatherlens.app.data.local.BackendConfig
 import com.gatherlens.app.data.local.ROLE_GUEST
 import com.gatherlens.app.data.local.ROLE_HOST
-import com.gatherlens.app.data.local.SessionStore
+import com.gatherlens.app.data.local.BackendSession
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +37,8 @@ fun normalizeBackendUrl(raw: String): String? {
     for (suffix in listOf("/rest", "/auth")) url = url.removeSuffix(suffix)
     val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
     if (!"https".equals(uri.scheme, ignoreCase = true) || uri.host == null) return null
-    if (uri.rawQuery != null || uri.rawFragment != null) return null
+    if (uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null || !uri.rawPath.isNullOrEmpty()) return null
+    if (uri.host.endsWith(".amplifyapp.com", true) || uri.host.endsWith(".supabase.co", true)) return null
     return url
 }
 
@@ -58,20 +61,16 @@ internal fun isMissingProfilesTableMessage(message: String): Boolean {
     return "profiles" in text && missingRelation
 }
 
-/**
- * Client for the AWS Amplify backend: Better Auth under /auth and the
- * PostgREST-compatible data API under /rest. Only the publishable key is on the
- * device; row-level security decides what the signed-in user can reach.
- */
-class AmplifyBackend(
+/** Cloudflare Worker client. All requests use the configured HTTPS origin. */
+class CloudflareBackend(
     config: BackendConfig,
     private val http: OkHttpClient,
     private val json: Json,
-    private val session: SessionStore
+    private val session: BackendSession
 ) {
-    val baseUrl: String = config.url.trim().trimEnd('/')
-    private val apiKey: String = config.anonKey.trim()
+    val baseUrl: String = requireNotNull(normalizeBackendUrl(config.url)) { "Invalid CLOUDFLARE_BACKEND_URL." }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val refreshLock = Mutex()
 
     // ---------------------------------------------------------------- auth
 
@@ -86,21 +85,17 @@ class AmplifyBackend(
             "sign-up/email",
             buildJsonObject { put("email", email); put("password", password); put("name", name) }
         )
-        session.token = fetchToken(cookie)
         try {
-            rpc("register_account", buildJsonObject { put("p_account_type", ROLE_GUEST) })
+            val bearer = fetchToken(cookie)
+            val params = buildJsonObject { put("p_account_type", ROLE_GUEST) }
+            bearerCall("$baseUrl/rest/rpc/register_account", bearer) { post(params.toString().toRequestBody(jsonMedia)) }
+            session.save(baseUrl, email, cookie, ROLE_GUEST, bearer)
         } catch (e: CancellationException) {
-            session.token = null
             throw e
         } catch (e: Exception) {
-            session.token = null
-            throw BackendException(
-                500,
-                "Your account was created, but GatherLens could not finish setting up your guest profile " +
-                    "(${e.message ?: "unknown error"}). Please try again once the server is updated, or contact support."
-            )
+            revoke(cookie)
+            throw BackendException(500, "Your account was created, but the guest profile/session could not be saved: ${e.message}. Please sign in again.")
         }
-        session.save(baseUrl, email, cookie, ROLE_GUEST)
     }
 
     suspend fun signIn(email: String, password: String) {
@@ -108,26 +103,21 @@ class AmplifyBackend(
             "sign-in/email",
             buildJsonObject { put("email", email); put("password", password) }
         )
-        session.token = fetchToken(cookie)
-        val role = try {
-            fetchAccountType()
+        try {
+            val bearer = fetchToken(cookie)
+            val role = fetchAccountType(bearer)
+            session.save(baseUrl, email, cookie, role, bearer)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            // Do not leave a half-authenticated session behind if the role lookup failed.
-            session.token = null
+            revoke(cookie)
             throw e
         }
-        session.save(baseUrl, email, cookie, role)
     }
 
-    /**
-     * Only an existing row is trusted for the role. A missing row means a legacy
-     * account (host-capable), or an older deployment without the profiles migration;
-     * in both cases the original host experience is preserved. Network/server errors
-     * are rethrown instead of being mistaken for a legacy account.
-     */
-    private suspend fun fetchAccountType(): String {
+    private suspend fun fetchAccountType(bearer: String): String {
         val rows = try {
-            getList<AccountRoleDto>("profiles?select=account_type&limit=1")
+            decode<List<AccountRoleDto>>(parseBody(bearerCall("$baseUrl/rest/profiles?select=account_type&limit=1", bearer) { get() }))
         } catch (e: BackendException) {
             if (isMissingProfilesTableMessage(e.message)) return ROLE_HOST
             throw e
@@ -141,29 +131,26 @@ class AmplifyBackend(
         http.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) throw errorFrom(res.code, text)
-            val cookie = res.headers("Set-Cookie")
-                .map { it.substringBefore(';') }
-                .filter { it.substringAfter('=').isNotBlank() }
-                .joinToString("; ")
-            if (cookie.isBlank()) throw BackendException(
-                401,
-                if (path.startsWith("sign-up")) {
-                    "Account created, but no session started. Check your email for a verification link, then sign in."
-                } else {
-                    "Could not start a session. Please try signing in again."
-                }
-            )
-            cookie
+            res.headers("Set-Cookie").map { it.substringBefore(';').trim() }
+                .firstOrNull { it.matches(Regex("gl_session=[a-f0-9]{64}")) }
+                ?: throw BackendException(401, "Cloudflare did not start a session. Please sign in again.")
         }
     }
 
-    suspend fun signOut() {
-        runCatching {
-            val cookie = session.cookieFor(baseUrl) ?: return@runCatching
+    private suspend fun revoke(cookie: String) {
+        try {
             execute(base("$baseUrl/auth/sign-out").header("Cookie", cookie)
                 .post("{}".toRequestBody(jsonMedia)).build())
-        }
-        session.clear()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Still clear local state if offline. */ }
+    }
+
+    suspend fun signOut() {
+        val active = session.current(baseUrl)
+        if (active != null) {
+            session.clearIfCookie(baseUrl, active.cookie)
+            revoke(active.cookie)
+        } else session.clear()
     }
 
     private suspend fun fetchToken(cookie: String): String {
@@ -173,17 +160,18 @@ class AmplifyBackend(
         }.getOrNull() ?: throw BackendException(401, "Please sign in again.")
     }
 
-    private suspend fun token(): String {
-        session.token?.let { return it }
-        val cookie = session.cookieFor(baseUrl) ?: throw BackendException(401, "Please sign in again.")
+    private suspend fun token(cookie: String, rejected: String? = null): String = refreshLock.withLock {
+        val active = session.current(baseUrl)?.takeIf { it.cookie == cookie }
+            ?: throw BackendException(401, "Please sign in again.")
+        active.token?.takeIf { it != rejected }?.let { return@withLock it }
         val token = try {
             fetchToken(cookie)
         } catch (e: BackendException) {
-            if (e.code == 401) session.clear()
+            if (e.code == 401) session.clearIfCookie(baseUrl, cookie)
             throw e
         }
-        session.token = token
-        return token
+        if (!session.replaceToken(baseUrl, cookie, token)) throw BackendException(401, "Session changed. Please sign in again.")
+        token
     }
 
     // ---------------------------------------------------------------- RPC
@@ -285,12 +273,8 @@ class AmplifyBackend(
     // ---------------------------------------------------------------- reads
 
     suspend fun testConnection() {
-        try {
-            execute(base("$baseUrl/rest/events?select=id&limit=1").get().build())
-        } catch (e: BackendException) {
-            // Visitors have no table access, so "permission denied" proves the API is there.
-            if (!e.message.contains("permission denied", ignoreCase = true)) throw e
-        }
+        val ready = parseBody(execute(base("$baseUrl/healthz").get().build())).jsonObject["status"]?.jsonPrimitive?.contentOrNull
+        if (ready != "configured") throw BackendException(503, "Cloudflare backend is not configured.")
     }
 
     suspend fun fetchEvent(eventId: String): EventDto? =
@@ -330,20 +314,23 @@ class AmplifyBackend(
     private suspend inline fun <reified T> getList(pathAndQuery: String): List<T> =
         decode(authed("$baseUrl/rest/$pathAndQuery") { get() })
 
-    /** Runs a data API call with the user's token, refreshing it once after a 401. */
+    private suspend fun bearerCall(url: String, token: String, build: Request.Builder.() -> Request.Builder): String =
+        execute(base(url).header("Authorization", "Bearer $token").let(build).build())
+
+    /** Refresh once after 401; never retry the request under a different account. */
     private suspend fun authed(url: String, build: Request.Builder.() -> Request.Builder): JsonElement {
-        suspend fun call(): String {
-            val bearer = token()
-            val builder = base(url).header("Authorization", "Bearer $bearer")
-            return execute(builder.let(build).build())
-        }
+        val cookie = session.current(baseUrl)?.cookie ?: throw BackendException(401, "Please sign in again.")
+        val bearer = token(cookie)
         val text = try {
-            call()
+            bearerCall(url, bearer, build)
         } catch (e: BackendException) {
             if (e.code != 401) throw e
-            session.token = null
-            call()
+            bearerCall(url, token(cookie, bearer), build)
         }
+        return parseBody(text)
+    }
+
+    private fun parseBody(text: String): JsonElement {
         if (text.isBlank()) return JsonNull
         return runCatching { json.parseToJsonElement(text) }
             .getOrElse { throw BackendException(500, "Unexpected response from server.") }
@@ -351,7 +338,6 @@ class AmplifyBackend(
 
     private fun base(url: String): Request.Builder = Request.Builder()
         .url(url)
-        .header("apikey", apiKey)
         .header("Origin", baseUrl)
         .header("Accept", "application/json")
 
@@ -391,6 +377,8 @@ object HttpFactory {
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(90, TimeUnit.SECONDS)
         .callTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .retryOnConnectionFailure(true)
         .build()
 }

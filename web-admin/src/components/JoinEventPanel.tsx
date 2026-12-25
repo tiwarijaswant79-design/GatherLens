@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { QrCode } from 'lucide-react';
-import { inviteCodeFromInput } from '../lib/amplify';
+import { inviteCodeFromInput } from '../lib/cloudflare';
 
 interface JoinEventPanelProps {
   defaultName: string;

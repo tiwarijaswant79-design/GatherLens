@@ -9,7 +9,7 @@ Private event camera for Android and a web dashboard for hosts and guests. Creat
 - Optional Redis REST thumbnail cache
 - Kotlin/Compose Android app; CameraX, Room, WorkManager, encrypted local upload vault
 
-**Start here:** [DEPLOY.md](DEPLOY.md). Existing Neon setup needs only the new reliability migration. No email verification or custom domain required for this pilot. The public client configuration variables retain their historical AMPLIFY_ names solely for compatibility.
+**Start here:** [DEPLOY.md](DEPLOY.md). Existing Neon setup needs only the new reliability migration. No email verification or custom domain required for this pilot. Both clients use only CLOUDFLARE_BACKEND_URL. No publishable key or runtime backend configuration is required.
 
 - [RELEASE_NOTES.md](RELEASE_NOTES.md): changes and verification status.
 - [OPERATIONS.md](OPERATIONS.md): backup, queue, monitoring, integration tests and rollback.
@@ -19,4 +19,4 @@ Run npm ci, npm ci --prefix web-admin, npm run check to verify source. Run npm r
 
 Historical Amplify documentation resides in docs/legacy and does not describe the current deployment.
 
-website ->https://gatherlens.ather-ens--ev.workers.dev/
+Production website: https://gatherlens.ather-ens--ev.workers.dev/

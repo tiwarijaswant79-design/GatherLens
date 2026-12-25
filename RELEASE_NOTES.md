@@ -7,3 +7,12 @@
 - Before deployment, apply ONLY migrations/20261225000001_reliability.sql to the already initialized Neon database.
 - Verified: npm dependency installations, 8 Worker unit/route tests, TypeScript/Vite build, Wrangler dry-run bundling. Not verified: Android rebuild (SDK missing), PostgreSQL integration test execution locally, live service credentials, browser-device end-to-end testing, actual production CPU or large-scale load. CI jobs included to run the missing build/SQL checks.
 - Original ZIP's APK was removed as stale. No credentials, dependency folders, local configs or build output included.
+
+## 0.2.1 — Cloudflare-only clients
+
+- Android and web now use the existing Worker HTTPS origin and its cookie/token API, without a public API key.
+- Legacy device settings and browser session metadata are discarded. Sign in once after upgrading; accounts remain in Neon. Android encrypts its replacement cookie and bearer token using Keystore AES-GCM.
+- Invite QR codes contain only the event code. Previously issued QR codes are accepted for the code, not their embedded endpoint or key.
+- No new Worker, database, storage provider or migration is introduced. Email verification remains disabled.
+- Build APK, backend/web CI, and manual live-auth smoke workflows use the existing public Worker origin. The live smoke creates one synthetic guest account and leaves it in Neon; no email is sent. Run it manually only when needed.
+- Local verification: Worker tests and web client regression tests passed, production web build and Wrangler dry-run passed, and the live Worker accepted registration, sign-in, cookie/token refresh and authenticated reads with no API key. Android compilation and unit tests are run by GitHub Actions. Storage remains pending; real uploads and device UI flows require separate testing.

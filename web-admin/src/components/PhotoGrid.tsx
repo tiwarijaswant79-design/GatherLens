@@ -1,5 +1,5 @@
 import { Check, Eye, EyeOff, RotateCcw, Trash2, X } from 'lucide-react';
-import { MemberDto, PhotoDto, PhotoModerationAction } from '../lib/amplify';
+import { MemberDto, PhotoDto, PhotoModerationAction } from '../lib/cloudflare';
 
 interface PhotoGridProps {
   photos: PhotoDto[];

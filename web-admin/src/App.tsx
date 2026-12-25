@@ -25,8 +25,9 @@ import {
   MemberReviewAction,
   PhotoDto,
   PhotoModerationAction,
-  AmplifyAdminClient,
-} from './lib/amplify';
+  CloudflareAdminClient,
+  resolveCloudflareBackendUrl,
+} from './lib/cloudflare';
 import { QrCard } from './components/QrCard';
 import { CreateEventModal } from './components/CreateEventModal';
 import { PhotoGrid } from './components/PhotoGrid';
@@ -36,17 +37,18 @@ import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { AmbientBackground } from './components/AmbientBackground';
 
 const PAGE_SIZE = 24;
-const STORAGE_KEY = 'gatherlens_admin_backend_v2';
+const STORAGE_KEY = 'gatherlens_cloudflare_session_v3';
+const cloudflareUrl = resolveCloudflareBackendUrl(__CLOUDFLARE_BACKEND_URL__, window.location.origin);
 
 function loadSavedConfig(): BackendConfig | null {
   try {
+    localStorage.removeItem('gatherlens_admin_backend_v2');
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BackendConfig>;
-    if (parsed.url && parsed.anonKey) {
+    if (cloudflareUrl && parsed.url === cloudflareUrl) {
       return {
-        url: parsed.url,
-        anonKey: parsed.anonKey,
+        url: cloudflareUrl,
         ...(parsed.userId ? { userId: parsed.userId } : {}),
         ...(parsed.accountType === 'guest' || parsed.accountType === 'host'
           ? { accountType: parsed.accountType }
@@ -62,9 +64,25 @@ function loadSavedConfig(): BackendConfig | null {
 
 function AppContent() {
   const { theme } = useTheme();
-  const [config, setConfig] = useState<BackendConfig | null>(() => loadSavedConfig());
+  const [config, setConfig] = useState<BackendConfig | null>(null);
+  const [restoring, setRestoring] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const saved = loadSavedConfig();
+    if (!saved) { setRestoring(false); return; }
+    const restored = new CloudflareAdminClient(saved);
+    restored.restoreSession().then(() => {
+      if (!active) return;
+      const next = { ...saved, userId: restored.userId ?? undefined, accountType: restored.accountType };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setConfig(next);
+    }).catch(() => {
+      if (active) localStorage.removeItem(STORAGE_KEY);
+    }).finally(() => { if (active) setRestoring(false); });
+    return () => { active = false; };
+  }, []);
 
-  const client = useMemo(() => (config ? new AmplifyAdminClient(config) : null), [config]);
+  const client = useMemo(() => (config ? new CloudflareAdminClient(config) : null), [config]);
   const accountType: AccountType = config?.accountType === 'guest' ? 'guest' : 'host';
   const isHostAccount = accountType === 'host';
 
@@ -262,8 +280,9 @@ function AppContent() {
     setPage(0);
   };
 
-  const handleDisconnect = () => {
+  const handleDisconnect = async () => {
     const previous = client;
+    if (previous) await previous.signOut();
     localStorage.removeItem(STORAGE_KEY);
     setConfig(null);
     setEvents([]);
@@ -273,7 +292,6 @@ function AppContent() {
     setAudit([]);
     setShowCreateModal(false);
     setConfirmDeleteOpen(false);
-    if (previous) void previous.signOut();
   };
 
   const handleJoinEvent = async (inviteCode: string, displayName: string) => {
@@ -427,9 +445,10 @@ function AppContent() {
     }
   };
 
+  if (restoring) return <div className="min-h-screen flex items-center justify-center text-zinc-300">Restoring session…</div>;
   if (!config) {
     return (
-      <AuthScreen defaultUrl={__BACKEND_URL__ || window.location.origin} defaultKey={__BACKEND_KEY__ || 'public'} onAuthenticated={handleAuthenticated} />
+      <AuthScreen defaultUrl={cloudflareUrl || ''} onAuthenticated={handleAuthenticated} />
     );
   }
 
@@ -710,8 +729,6 @@ function AppContent() {
                 <QrCard
                   eventName={selectedEvent.name}
                   joinToken={selectedEvent.join_token}
-                  backendUrl={config.url}
-                  backendKey={config.anonKey}
                 />
               )}
 
@@ -1077,7 +1094,7 @@ function AppContent() {
               </h2>
               <p className="text-zinc-400 max-w-sm text-sm mb-6 leading-relaxed">
                 {loadingEvents
-                  ? 'Fetching your events from Amplify.'
+                  ? 'Fetching your events from Cloudflare.'
                   : events.length === 0
                   ? isHostAccount
                     ? 'Create your first event to generate an invite QR code and start collecting photos.'
@@ -1136,7 +1153,7 @@ function AppContent() {
               </div>
               <p className="text-sm text-zinc-300 leading-relaxed mt-4">
                 This permanently removes the event, every member, every photo record and every stored photo
-                file from the Amplify backend. Guests will no longer see this event or its gallery. This
+                file from cloud storage. Guests will no longer see this event or its gallery. This
                 cannot be undone.
               </p>
               <div className="mt-6 flex items-center justify-end gap-2">

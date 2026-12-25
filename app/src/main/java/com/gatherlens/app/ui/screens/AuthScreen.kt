@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * The only first screen for ordinary people: name, email and password.
- * The backend URL/publishable key are build-time configuration and are never
+ * The backend URL is build-time configuration and is never
  * requested from guests here. New app accounts are guest accounts.
  */
 @Composable

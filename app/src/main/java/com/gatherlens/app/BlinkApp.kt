@@ -12,7 +12,11 @@ import com.gatherlens.app.data.local.LocalVault
 import com.gatherlens.app.data.local.SettingsStore
 import com.gatherlens.app.data.remote.HttpFactory
 import com.gatherlens.app.data.local.SessionStore
-import com.gatherlens.app.data.remote.AmplifyBackend
+import com.gatherlens.app.data.local.BackendConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import com.gatherlens.app.data.remote.CloudflareBackend
 import kotlinx.serialization.json.Json
 
 class AppContainer(context: Context) {
@@ -39,8 +43,11 @@ class AppContainer(context: Context) {
     val scheduler = UploadScheduler(appContext)
     val session = SessionStore(appContext)
 
-    val backendProvider: suspend () -> AmplifyBackend? = {
-        settings.backendConfig()?.let { AmplifyBackend(it, http, json, session) }
+    private val cloudflare = CloudflareBackend(BackendConfig(BuildConfig.CLOUDFLARE_BACKEND_URL), http, json, session)
+    val backendProvider: suspend () -> CloudflareBackend? = { cloudflare }
+
+    init {
+        CoroutineScope(Dispatchers.IO).launch { settings.discardLegacyBackend() }
     }
 
     val events = EventRepository(eventDao, memberDao, photoDao, jobDao, settings, json, backendProvider)
@@ -49,7 +56,7 @@ class AppContainer(context: Context) {
         appContext, eventDao, memberDao, photoDao, jobDao, settings, vault, processor, scheduler, backendProvider
     )
 
-    suspend fun backend(): AmplifyBackend? = backendProvider()
+    suspend fun backend(): CloudflareBackend? = backendProvider()
 }
 
 class GatherLensApp : Application() {

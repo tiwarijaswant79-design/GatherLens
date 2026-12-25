@@ -2,16 +2,15 @@ import { FormEvent, useState } from 'react';
 import { Camera, Check, Eye, EyeOff, ShieldCheck, Users } from 'lucide-react';
 import {
   AccountType,
-  AmplifyAdminClient,
+  CloudflareAdminClient,
   BackendConfig,
-  normalizeBackendUrl,
-} from '../lib/amplify';
+  resolveCloudflareBackendUrl,
+} from '../lib/cloudflare';
 import { AmbientBackground } from './AmbientBackground';
 import { useTheme } from '../theme/ThemeContext';
 
 interface AuthScreenProps {
   defaultUrl: string;
-  defaultKey: string;
   onAuthenticated: (config: BackendConfig) => void;
 }
 
@@ -32,9 +31,9 @@ const ROLE_OPTIONS: { type: AccountType; title: string; description: string; ico
   },
 ];
 
-export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScreenProps) {
+export function AuthScreen({ defaultUrl, onAuthenticated }: AuthScreenProps) {
   const { theme } = useTheme();
-  const needsBackend = !defaultUrl.trim() || !defaultKey.trim();
+  const needsBackend = !resolveCloudflareBackendUrl(defaultUrl, window.location.origin);
 
   const [mode, setMode] = useState<AuthMode>('signin');
   const [accountType, setAccountType] = useState<AccountType>('host');
@@ -43,8 +42,6 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [url, setUrl] = useState(defaultUrl);
-  const [anonKey, setAnonKey] = useState(defaultKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,15 +57,10 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
     if (busy) return;
     setError(null);
 
-    const normalized = normalizeBackendUrl(url);
-    const cleanKey = anonKey.trim();
+    const normalized = resolveCloudflareBackendUrl(defaultUrl, window.location.origin);
     const cleanEmail = email.trim();
     if (!normalized) {
-      setError('Enter a valid https Amplify backend URL.');
-      return;
-    }
-    if (!cleanKey) {
-      setError('Enter the publishable key for this backend.');
+      setError('CLOUDFLARE_BACKEND_URL is missing or does not match this website. Contact the administrator.');
       return;
     }
     if (!cleanEmail) {
@@ -96,11 +88,10 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
       }
       setBusy(true);
       try {
-        const client = new AmplifyAdminClient({ url: normalized, anonKey: cleanKey });
+        const client = new CloudflareAdminClient({ url: normalized });
         await client.signUp(cleanEmail, password, cleanName, accountType);
         onAuthenticated({
           url: normalized,
-          anonKey: cleanKey,
           ...(client.userId ? { userId: client.userId } : {}),
           accountType: client.accountType,
           name: client.displayName || cleanName,
@@ -115,11 +106,10 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
 
     setBusy(true);
     try {
-      const client = new AmplifyAdminClient({ url: normalized, anonKey: cleanKey });
+      const client = new CloudflareAdminClient({ url: normalized });
       await client.signIn(cleanEmail, password);
       onAuthenticated({
         url: normalized,
-        anonKey: cleanKey,
         ...(client.userId ? { userId: client.userId } : {}),
         accountType: client.accountType,
         ...(client.displayName ? { name: client.displayName } : {}),
@@ -310,36 +300,10 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
           </div>
 
           {needsBackend && (
-            <div className="rounded-2xl border border-amber-400/20 bg-amber-500/[0.06] p-4 space-y-3">
-              <p className="text-xs text-amber-200/90 leading-relaxed">
-                This preview build isn't connected to a server yet. Enter the backend URL and publishable key once
-                to continue.
+            <div role="alert" className="rounded-2xl border border-amber-400/20 bg-amber-500/[0.06] p-4">
+              <p className="text-xs text-amber-200/90">
+                Cloudflare backend is not configured for this website. Contact your administrator.
               </p>
-              <div className="space-y-1.5">
-                <label htmlFor="sb-url" className="text-xs font-medium text-zinc-400 ml-1">
-                  Amplify backend URL
-                </label>
-                <input
-                  id="sb-url"
-                  className="input mono"
-                  placeholder="https://your-backend-url"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="sb-key" className="text-xs font-medium text-zinc-400 ml-1">
-                  Anon / Publishable key
-                </label>
-                <input
-                  id="sb-key"
-                  type="password"
-                  className="input mono"
-                  placeholder="eyJhbGciOiJIUzI1NiIs..."
-                  value={anonKey}
-                  onChange={(e) => setAnonKey(e.target.value)}
-                />
-              </div>
             </div>
           )}
 
@@ -354,7 +318,7 @@ export function AuthScreen({ defaultUrl, defaultKey, onAuthenticated }: AuthScre
 
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || needsBackend}
             className={`w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r ${theme.accent} hover:brightness-110 transition-all shadow-lg disabled:opacity-60 disabled:cursor-not-allowed`}
           >
             {busy

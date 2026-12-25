@@ -11,7 +11,7 @@ import com.gatherlens.app.data.local.SettingsStore
 import com.gatherlens.app.data.local.UploadJobDao
 import com.gatherlens.app.data.local.UploadJobEntity
 import com.gatherlens.app.data.remote.BackendException
-import com.gatherlens.app.data.remote.AmplifyBackend
+import com.gatherlens.app.data.remote.CloudflareBackend
 import com.gatherlens.app.util.parseIsoMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +40,7 @@ class UploadEngine(
     private val vault: LocalVault,
     private val processor: PhotoProcessor,
     private val scheduler: UploadScheduler,
-    private val backendProvider: suspend () -> AmplifyBackend?
+    private val backendProvider: suspend () -> CloudflareBackend?
 ) {
     private val appContext = context.applicationContext
     private val thumbCacheDir = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
@@ -178,7 +178,7 @@ class UploadEngine(
         needsRetry || jobDao.getAll().any { it.state != PhotoStatus.NEEDS_ATTENTION }
     }
 
-    private suspend fun processOne(job: UploadJobEntity, backend: AmplifyBackend): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun processOne(job: UploadJobEntity, backend: CloudflareBackend): Outcome = withContext(Dispatchers.IO) {
         val photo = photoDao.getById(job.photoId)
         if (photo == null) {
             jobDao.delete(job.photoId)

@@ -35,12 +35,13 @@ Generate AUTH_SECRET once with `node -e "console.log(require('crypto').randomByt
 **Do not set fake Oracle or email values.** No Resend configuration is needed for this pilot. Oracle can remain pending. The Worker ships same-origin website assets and has no custom paid CPU limit; deploy on Free first and validate real logins under its resource limits.
 
 ```powershell
+$env:CLOUDFLARE_BACKEND_URL="https://gatherlens.ather-ens--ev.workers.dev"
 npm ci --prefix web-admin
 npm run check
 npm run deploy
 ```
 
-Use the workers.dev address printed by Wrangler. The website defaults to its own origin and the public key "public". For a separate frontend environment the existing public build variables may override that default, but API is same-origin only. Do not put DATABASE_URL, AUTH_SECRET, or other server secrets in any client build.
+Use the workers.dev address printed by Wrangler. The website must be built for the same HTTPS origin as the Worker. Set CLOUDFLARE_BACKEND_URL in the build environment (including Cloudflare Workers Builds, if enabled). Missing or invalid configuration fails the build; mismatched website origin disables authentication. Do not put DATABASE_URL, AUTH_SECRET, or other server secrets in any client build.
 
 Visit /healthz: status configured means required secret names are present, not proof of database connectivity. Storage pending is expected. Sign up a new host, sign out, sign back in, create an event with an end time, and verify invite/approval flows. Uploads fail clearly with 503 until Oracle is configured.
 
@@ -56,10 +57,9 @@ Use a private HTTPS Redis REST endpoint supporting Upstash-style JSON command ar
 ## 5. Android APK
 
 GitHub repository Settings > Secrets and variables > Actions > Variables:
-- AMPLIFY_BACKEND_URL = the Worker HTTPS address
-- AMPLIFY_BACKEND_PUBLISHABLE_KEY = public
+- CLOUDFLARE_BACKEND_URL = https://gatherlens.ather-ens--ev.workers.dev (the existing production origin; the workflow uses this public address when the variable is absent).
 
-Run the Build APK workflow. Download the APK artifact. No old binary is included in this source ZIP. For local builds, add those two values to local.properties (plus Android SDK location) and run gradlew.bat testDebugUnitTest assembleDebug.
+Run the Build APK workflow. Download the APK artifact. No old binary is included. Upgrading the APK discards the previous backend override and legacy session. Sign in once again; new cookie/token storage uses Android Keystore AES-GCM. QR codes carry only invite tokens; older QR tokens still work, but embedded server information is ignored. For local builds, add CLOUDFLARE_BACKEND_URL to local.properties (plus Android SDK location) and run gradlew.bat testDebugUnitTest assembleDebug.
 
 ## 6. Verification
 

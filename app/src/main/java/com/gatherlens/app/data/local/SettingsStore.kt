@@ -13,18 +13,17 @@ import java.util.UUID
 
 private val Context.gatherLensDataStore by preferencesDataStore(name = "gatherlens_settings")
 
-data class BackendConfig(val url: String, val anonKey: String) {
-    val isConfigured: Boolean get() = url.isNotBlank() && anonKey.isNotBlank()
+data class BackendConfig(val url: String) {
+    val isConfigured: Boolean get() = url.isNotBlank()
 }
 
 data class AppSettings(
-    val backendUrl: String = BuildConfig.AMPLIFY_BACKEND_URL,
-    val backendKey: String = BuildConfig.AMPLIFY_BACKEND_PUBLISHABLE_KEY,
+    val backendUrl: String = BuildConfig.CLOUDFLARE_BACKEND_URL,
     val displayName: String = "",
     val deviceId: String = "",
     val keepOriginal: Boolean = false
 ) {
-    val backend: BackendConfig get() = BackendConfig(backendUrl.trim(), backendKey.trim())
+    val backend: BackendConfig get() = BackendConfig(backendUrl.trim())
 }
 
 class SettingsStore(private val context: Context) {
@@ -39,8 +38,6 @@ class SettingsStore(private val context: Context) {
 
     val settings: Flow<AppSettings> = context.gatherLensDataStore.data.map { prefs ->
         AppSettings(
-            backendUrl = prefs[Keys.BACKEND_URL] ?: BuildConfig.AMPLIFY_BACKEND_URL,
-            backendKey = prefs[Keys.BACKEND_KEY] ?: BuildConfig.AMPLIFY_BACKEND_PUBLISHABLE_KEY,
             displayName = prefs[Keys.DISPLAY_NAME] ?: "",
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             keepOriginal = prefs[Keys.KEEP_ORIGINAL] ?: false
@@ -59,10 +56,11 @@ class SettingsStore(private val context: Context) {
         return generated
     }
 
-    suspend fun saveBackend(url: String, anonKey: String) {
+    /** Remove preferences from older builds; they can never override the compiled origin. */
+    suspend fun discardLegacyBackend() {
         context.gatherLensDataStore.edit {
-            it[Keys.BACKEND_URL] = url.trim().trimEnd('/')
-            it[Keys.BACKEND_KEY] = anonKey.trim()
+            it.remove(Keys.BACKEND_URL)
+            it.remove(Keys.BACKEND_KEY)
         }
     }
 

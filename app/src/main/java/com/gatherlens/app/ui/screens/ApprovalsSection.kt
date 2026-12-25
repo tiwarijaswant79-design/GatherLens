@@ -17,7 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.gatherlens.app.AppContainer
-import com.gatherlens.app.data.remote.AmplifyBackend
+import com.gatherlens.app.data.remote.CloudflareBackend
 import com.gatherlens.app.data.remote.EventDto
 import com.gatherlens.app.data.remote.MemberDto
 import com.gatherlens.app.data.remote.PhotoDto
@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Live host/co-host approval queue backed by Amplify RPCs:
+ * Live host/co-host approval queue backed by Cloudflare Worker RPCs:
  *  - members join as `pending` and appear here by display name until approved
  *  - guest uploads stay `pending` and are hidden from the gallery until approved
  *  - the event creator can permanently delete the cloud event (cascade delete)
@@ -59,7 +59,7 @@ fun ApprovalsSection(
             .onFailure { error = it.message ?: preserveError }
     }
 
-    fun act(key: String, block: suspend (AmplifyBackend) -> Unit) = scope.launch {
+    fun act(key: String, block: suspend (CloudflareBackend) -> Unit) = scope.launch {
         if (working != null || deleting) return@launch
         working = key
         error = null
@@ -274,7 +274,7 @@ fun ApprovalsSection(
             Text(if (deleting) "Deleting from cloud..." else "Delete cloud event for everyone", color = Danger)
         }
         Text(
-            "Permanently removes this event, its members, every photo record and every stored photo file from Amplify.",
+            "Permanently removes this event, its members, every photo record and every stored photo file from cloud storage.",
             style = MaterialTheme.typography.labelSmall,
             color = TextLo
         )

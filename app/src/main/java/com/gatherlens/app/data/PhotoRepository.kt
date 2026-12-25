@@ -9,7 +9,7 @@ import com.gatherlens.app.data.local.PhotoEntity
 import com.gatherlens.app.data.local.PhotoStatus
 import com.gatherlens.app.data.local.UploadJobDao
 import com.gatherlens.app.data.remote.PhotoDto
-import com.gatherlens.app.data.remote.AmplifyBackend
+import com.gatherlens.app.data.remote.CloudflareBackend
 import com.gatherlens.app.util.parseIsoMillis
 import kotlinx.coroutines.flow.Flow
 import java.io.File
@@ -21,7 +21,7 @@ class PhotoRepository(
     private val photoDao: PhotoDao,
     private val jobDao: UploadJobDao,
     private val vault: LocalVault,
-    private val backendProvider: suspend () -> AmplifyBackend?
+    private val backendProvider: suspend () -> CloudflareBackend?
 ) {
     private val appContext = context.applicationContext
     private val thumbCacheDir = File(appContext.cacheDir, "thumbs").apply { mkdirs() }

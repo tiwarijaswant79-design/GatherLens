@@ -3,8 +3,7 @@ export type AccountType = 'host' | 'guest';
 
 export interface BackendConfig {
   url: string;
-  anonKey: string;
-  /** Signed-in Amplify auth user id, when the sign-in response supplied it. */
+  /** Signed-in Cloudflare auth user id, when the sign-in response supplied it. */
   userId?: string;
   /** Account role saved at registration. Older saved configs were host-only. */
   accountType?: AccountType;
@@ -118,27 +117,25 @@ export interface CreateEventResult {
 }
 
 export function normalizeBackendUrl(raw: string): string | null {
-  const url = raw.trim().replace(/\/+$/, '').replace(/\/(rest|auth)$/, '');
-  return url.startsWith('https://') ? url : null;
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash ||
+        /\.(amplifyapp\.com|supabase\.co)$/i.test(url.hostname)) return null;
+    return url.origin;
+  } catch { return null; }
 }
 
-/**
- * Mirrors Time.kt buildInviteUri:
- * Encodes gatherlens://join?invite=<token>&url=<backendUrl>&anon=<backendKey>
- * so guests scanning the QR code in GatherLens Android never type URL or API key.
- */
-export function buildInviteUri(token: string, backendUrl: string, backendKey: string): string {
-  const cleanUrl = backendUrl.trim().replace(/\/+$/, '');
-  const cleanKey = backendKey.trim();
-  const params = new URLSearchParams({
-    invite: token.trim(),
-    url: cleanUrl,
-    anon: cleanKey,
-  });
-  return `gatherlens://join?${params.toString()}`;
+export function resolveCloudflareBackendUrl(configured: string, origin: string): string | null {
+  const url = normalizeBackendUrl(configured);
+  // The Worker only accepts same-origin requests; never route credentials to an arbitrary host.
+  return url === origin ? url : null;
 }
 
-/** Accepts a plain invite code or a pasted gatherlens://join?invite=… link. */
+/** Invitation QR codes contain only the event token, never a server address or credentials. */
+export function buildInviteUri(token: string): string {
+  return `gatherlens://join?${new URLSearchParams({ invite: token.trim() }).toString()}`;
+}
+
 /** True only when the backend predates the account-role migration. */
 export function isMissingProfilesSchemaError(error: unknown): boolean {
   const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
@@ -177,16 +174,16 @@ export function inviteCodeFromInput(raw: string): string {
   return trimmed;
 }
 
-export class AmplifyAdminClient {
+export class CloudflareAdminClient {
   readonly baseUrl: string;
-  readonly apiKey: string;
   userId: string | null;
   accountType: AccountType;
   displayName: string;
 
   constructor(config: BackendConfig) {
-    this.baseUrl = config.url.trim().replace(/\/+$/, '');
-    this.apiKey = config.anonKey.trim();
+    const origin = resolveCloudflareBackendUrl(config.url, window.location.origin);
+    if (!origin || origin !== __CLOUDFLARE_BACKEND_URL__) throw new Error('Cloudflare backend URL must match this website.');
+    this.baseUrl = origin;
     this.userId = config.userId ?? null;
     this.accountType = config.accountType === 'guest' ? 'guest' : 'host';
     this.displayName = config.name ?? '';
@@ -198,7 +195,9 @@ export class AmplifyAdminClient {
   private async call(path: string, init: RequestInit = {}): Promise<Response> {
     return fetch(`${this.baseUrl}${path}`, {
       ...init,
-      headers: { apikey: this.apiKey, 'Content-Type': 'application/json', ...(init.headers as Record<string, string>) },
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', ...(init.headers as Record<string, string>) },
     });
   }
 
@@ -226,34 +225,40 @@ export class AmplifyAdminClient {
     const signedIn = await this.parse<{ user?: AuthUserDto } | null>(
       await this.call('/auth/sign-in/email', {
         method: 'POST',
-        credentials: 'include',
+        credentials: 'same-origin',
         body: JSON.stringify({ email, password }),
       })
     );
     this.applyUser(signedIn?.user);
-    await this.refreshToken();
-    this.accountType = await this.resolveAccountType();
+    try {
+      await this.refreshToken();
+      this.accountType = await this.resolveAccountType();
+    } catch (err) {
+      await this.signOut();
+      throw err;
+    }
   }
 
   /**
-   * Self-service registration from the website. Better Auth creates the user and
+   * Self-service registration from the website. The Worker creates the user and
    * session cookie, then register_account stores the chosen host/guest role.
    */
   async signUp(email: string, password: string, name: string, accountType: AccountType): Promise<void> {
     const signedUp = await this.parse<{ user?: AuthUserDto } | null>(
       await this.call('/auth/sign-up/email', {
         method: 'POST',
-        credentials: 'include',
+        credentials: 'same-origin',
         body: JSON.stringify({ email, password, name }),
       })
     );
     this.applyUser(signedUp?.user);
     if (!this.displayName) this.displayName = name;
-    await this.refreshToken();
     try {
+      await this.refreshToken();
       await this.rpc<{ account_type?: string }>('register_account', { p_account_type: accountType });
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Unknown error';
+      await this.signOut();
       throw new Error(
         `Your sign-in was created, but the ${accountType === 'host' ? 'host' : 'guest'} role could not be saved (${detail}). ` +
           'Apply the latest GatherLens database migration, then sign in again.'
@@ -281,9 +286,14 @@ export class AmplifyAdminClient {
     return row.account_type === 'host' ? 'host' : 'guest';
   }
 
+  async restoreSession(): Promise<void> {
+    await this.refreshToken();
+    this.accountType = await this.resolveAccountType();
+  }
+
   async signOut(): Promise<void> {
     try {
-      await this.call('/auth/sign-out', { method: 'POST', credentials: 'include', body: '{}' });
+      await this.call('/auth/sign-out', { method: 'POST', credentials: 'same-origin', body: '{}' });
     } catch {
       // Local sign-out below still clears the saved config even if the network is down.
     }
@@ -293,19 +303,21 @@ export class AmplifyAdminClient {
 
   private async refreshToken(): Promise<void> {
     if (!this.refreshing) this.refreshing = (async () => {
-      const data = await this.parse<{ token: string }>(await this.call('/auth/token', { credentials: 'include' }));
+      const data = await this.parse<{ token: string }>(await this.call('/auth/token', { credentials: 'same-origin' }));
+      if (!data?.token || !jwtSubject(data.token)) throw new Error('The Worker did not return a valid session token.');
       this.token = data.token;
-      if (!this.userId) this.userId = jwtSubject(data.token);
+      this.userId = jwtSubject(data.token);
     })().finally(() => { this.refreshing = null; });
     await this.refreshing;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (!this.token) await this.refreshToken();
+    const rejected = this.token;
     const run = () => this.call(path, { ...init, headers: { Authorization: `Bearer ${this.token}` } });
     let res = await run();
     if (res.status === 401) {
-      await this.refreshToken();
+      if (this.token === rejected) await this.refreshToken();
       res = await run();
     }
     return this.parse<T>(res);

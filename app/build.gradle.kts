@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.net.URI
 
 plugins {
     alias(libs.plugins.android.application)
@@ -13,10 +14,15 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-fun localProp(name: String): String =
-    (localProps.getProperty(name) ?: System.getenv(name) ?: "")
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
+val cloudflareUrl = (System.getenv("CLOUDFLARE_BACKEND_URL")
+    ?: localProps.getProperty("CLOUDFLARE_BACKEND_URL") ?: "").trim().trimEnd('/')
+val origin = runCatching { URI(cloudflareUrl) }.getOrNull()
+require(origin != null && origin.scheme == "https" && origin.host != null &&
+    origin.rawUserInfo == null && origin.rawPath.isNullOrEmpty() &&
+    origin.rawQuery == null && origin.rawFragment == null &&
+    !origin.host.endsWith(".amplifyapp.com", true) && !origin.host.endsWith(".supabase.co", true)) {
+    "Set CLOUDFLARE_BACKEND_URL to your deployed Worker HTTPS origin in the environment or local.properties."
+}
 
 android {
     namespace = "com.gatherlens.app"
@@ -26,11 +32,10 @@ android {
         applicationId = "com.gatherlens.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
         vectorDrawables { useSupportLibrary = true }
-        buildConfigField("String", "AMPLIFY_BACKEND_URL", "\"${localProp("AMPLIFY_BACKEND_URL")}\"")
-        buildConfigField("String", "AMPLIFY_BACKEND_PUBLISHABLE_KEY", "\"${localProp("AMPLIFY_BACKEND_PUBLISHABLE_KEY")}\"")
+        buildConfigField("String", "CLOUDFLARE_BACKEND_URL", "\"$cloudflareUrl\"")
     }
 
     buildTypes {

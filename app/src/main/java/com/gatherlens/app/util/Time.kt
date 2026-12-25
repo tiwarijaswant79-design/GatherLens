@@ -50,13 +50,7 @@ fun formatBytes(bytes: Long): String = when {
     else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
 }
 
-data class InvitePayload(
-    val token: String,
-    val backendUrl: String? = null,
-    val backendKey: String? = null
-) {
-    val hasBackend: Boolean get() = !backendUrl.isNullOrBlank() && !backendKey.isNullOrBlank()
-}
+data class InvitePayload(val token: String)
 
 private fun decodeQueryValue(value: String): String =
     runCatching { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }.getOrDefault(value).trim()
@@ -64,16 +58,8 @@ private fun decodeQueryValue(value: String): String =
 private fun encodeQueryValue(value: String): String =
     URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.name())
 
-fun buildInviteUri(token: String, backendUrl: String? = null, backendKey: String? = null): String {
-    val base = "gatherlens://join?invite=${encodeQueryValue(token)}"
-    val url = backendUrl?.trim()?.trimEnd('/').orEmpty()
-    val anon = backendKey?.trim().orEmpty()
-    return if (url.isNotEmpty() && anon.isNotEmpty()) {
-        "$base&url=${encodeQueryValue(url)}&anon=${encodeQueryValue(anon)}"
-    } else {
-        base
-    }
-}
+fun buildInviteUri(token: String): String =
+    "gatherlens://join?invite=${encodeQueryValue(token)}"
 
 fun parseInviteQr(raw: String): InvitePayload {
     val text = raw.trim()
@@ -86,9 +72,7 @@ fun parseInviteQr(raw: String): InvitePayload {
             else pair.substring(0, idx).lowercase() to decodeQueryValue(pair.substring(idx + 1))
         }.toMap()
         val token = params["invite"] ?: params["token"] ?: ""
-        val url = (params["url"] ?: params["supabase_url"])?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-        val anon = (params["anon"] ?: params["anon_key"] ?: params["key"])?.takeIf { it.isNotBlank() }
-        if (token.isNotBlank()) return InvitePayload(token, url, anon)
+        if (token.isNotBlank()) return InvitePayload(token)
     }
     return InvitePayload(joinTokenFromQr(text))
 }

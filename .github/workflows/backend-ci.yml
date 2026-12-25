@@ -8,6 +8,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_BACKEND_URL: ${{ vars.CLOUDFLARE_BACKEND_URL || 'https://gatherlens.ather-ens--ev.workers.dev' }}
     services:
       postgres:
         image: postgres:17

@@ -12,8 +12,7 @@ import com.gatherlens.app.data.remote.EventDto
 import com.gatherlens.app.data.remote.JoinEventResult
 import com.gatherlens.app.data.remote.MemberDto
 import com.gatherlens.app.data.remote.MomentDto
-import com.gatherlens.app.data.remote.AmplifyBackend
-import com.gatherlens.app.data.remote.normalizeBackendUrl
+import com.gatherlens.app.data.remote.CloudflareBackend
 import com.gatherlens.app.util.joinTokenFromQr
 import com.gatherlens.app.util.parseInviteQr
 import com.gatherlens.app.util.parseIsoMillis
@@ -49,7 +48,7 @@ class EventRepository(
     private val jobDao: UploadJobDao,
     private val settings: SettingsStore,
     private val json: Json,
-    private val backendProvider: suspend () -> AmplifyBackend?
+    private val backendProvider: suspend () -> CloudflareBackend?
 ) {
     fun observeEvents(): Flow<List<EventEntity>> = eventDao.observeAll()
     fun observeEvent(id: String): Flow<EventEntity?> = eventDao.observeById(id)
@@ -66,7 +65,7 @@ class EventRepository(
         moments: List<String>
     ): Result<EventEntity> = runCatching {
         val backend = backendProvider()
-            ?: throw IllegalStateException("Backend not configured. Open Settings and add your backend URL and publishable key.")
+            ?: throw IllegalStateException("Cloudflare backend is not configured. Install a correctly configured build.")
         val deviceId = settings.ensureDeviceId()
         val result = backend.createEvent(
             name = name.trim(),
@@ -104,13 +103,8 @@ class EventRepository(
 
     suspend fun joinEvent(rawToken: String, displayName: String): Result<JoinOutcome> = runCatching {
         val invite = parseInviteQr(rawToken)
-        if (invite.hasBackend) {
-            val cleanUrl = normalizeBackendUrl(invite.backendUrl!!)
-                ?: throw IllegalArgumentException("That invite QR does not contain a valid https backend URL.")
-            settings.saveBackend(cleanUrl, invite.backendKey!!)
-        }
         val backend = backendProvider()
-            ?: throw IllegalStateException("Backend not configured. Scan the host's QR code or open Settings to add your backend URL and publishable key.")
+            ?: throw IllegalStateException("Cloudflare backend is not configured. Install a correctly configured build.")
         val token = invite.token
         if (token.length < 6) throw IllegalArgumentException("That does not look like a valid GatherLens invite QR or token.")
         val name = displayName.trim()

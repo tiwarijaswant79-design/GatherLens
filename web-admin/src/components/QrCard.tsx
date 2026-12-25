@@ -1,22 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Download, Maximize2, QrCode, X } from 'lucide-react';
-import { buildInviteUri } from '../lib/amplify';
+import { buildInviteUri } from '../lib/cloudflare';
 
 interface QrCardProps {
   eventName: string;
   joinToken: string;
-  backendUrl: string;
-  backendKey: string;
 }
 
-export function QrCard({ eventName, joinToken, backendUrl, backendKey }: QrCardProps) {
+export function QrCard({ eventName, joinToken }: QrCardProps) {
   const [dataUrl, setDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const timerRef = useRef<number | null>(null);
 
-  const inviteUri = buildInviteUri(joinToken, backendUrl, backendKey);
+  const inviteUri = buildInviteUri(joinToken);
 
   useEffect(() => {
     let active = true;
@@ -94,7 +92,7 @@ export function QrCard({ eventName, joinToken, backendUrl, backendKey }: QrCardP
           <div>
             <h3 style={{ margin: 0, fontSize: 18 }}>Guest Invite QR Code</h3>
             <p style={{ margin: '6px 0 0', fontSize: 13, color: 'var(--text-lo)', lineHeight: 1.5 }}>
-              Guests scan this in the GatherLens app and enter only their display name. Backend URL and publishable key are embedded automatically.
+              Guests scan this in the GatherLens app and enter only their display name. The invite QR contains only the event code.
             </p>
           </div>
 

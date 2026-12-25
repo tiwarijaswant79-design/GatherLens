@@ -57,7 +57,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.gatherlens.app.AppContainer
-import com.gatherlens.app.data.local.BackendConfig
 import com.gatherlens.app.data.local.EventEntity
 import com.gatherlens.app.data.local.MemberEntity
 import com.gatherlens.app.data.local.PhotoEntity
@@ -103,10 +102,6 @@ class EventDetailViewModel(private val container: AppContainer, private val even
         container.photos.observeMineRecent(eventId, 12).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val pendingJobs: StateFlow<List<UploadJobEntity>> =
         container.jobDao.observeByEvent(eventId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val backendConfig: StateFlow<BackendConfig?> =
-        container.settings.settings.map { it.backend.takeIf { cfg -> cfg.isConfigured } }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
     val thumbs = ThumbModelCache(container.photos)
 
     var syncing by mutableStateOf(false)
@@ -130,7 +125,7 @@ class EventDetailViewModel(private val container: AppContainer, private val even
             if (backend == null) {
                 notConfigured = true
                 syncing = false
-                if (!silent) _messages.tryEmit("Backend not configured. Add backend URL and publishable key in Settings.")
+                if (!silent) _messages.tryEmit("Cloudflare backend is not configured. Install a correctly configured build.")
                 return@launch
             }
             notConfigured = false
@@ -165,7 +160,6 @@ fun EventDetailScreen(
     val members by vm.members.collectAsStateWithLifecycle()
     val myRecent by vm.myRecent.collectAsStateWithLifecycle()
     val pendingJobs by vm.pendingJobs.collectAsStateWithLifecycle()
-    val backendConfig by vm.backendConfig.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -221,7 +215,7 @@ fun EventDetailScreen(
                     }
                 )
                 ErrorBanner(
-                    message = if (vm.notConfigured) "Backend not configured. Add your backend URL and publishable key in Settings to sync and upload." else null,
+                    message = if (vm.notConfigured) "Cloudflare backend is not configured. Install a correctly configured build." else null,
                     onDismiss = null
                 )
                 if (vm.notConfigured) {
@@ -261,11 +255,7 @@ fun EventDetailScreen(
                         color = TextLo
                     )
                     Spacer(Modifier.height(14.dp))
-                    val inviteUri = buildInviteUri(
-                        token = ev.joinToken,
-                        backendUrl = backendConfig?.url,
-                        backendKey = backendConfig?.anonKey
-                    )
+                    val inviteUri = buildInviteUri(ev.joinToken)
                     QrCodeImage(
                         content = inviteUri,
                         modifier = Modifier.size(220.dp).align(Alignment.CenterHorizontally)
