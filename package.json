@@ -1,0 +1,21 @@
+{
+  "name": "gatherlens-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "npm ci --prefix web-admin && npm run build --prefix web-admin && wrangler deploy",
+    "test": "node --test tests/worker.test.mjs",
+    "build": "npm run build --prefix web-admin",
+    "check": "node --check worker/index.js && npm test && npm run build && wrangler deploy --dry-run",
+    "smoke": "node scripts/smoke.mjs",
+    "monitor": "node scripts/monitor.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0",
+    "@noble/hashes": "^2.0.0",
+    "aws4fetch": "^1.0.20"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

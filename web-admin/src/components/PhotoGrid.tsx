@@ -6,6 +6,7 @@ interface PhotoGridProps {
   membersById: Map<string, MemberDto>;
   thumbUrls: Record<string, string>;
   canModerate: boolean;
+  thumbLoading: boolean;
   busyPhotoId: string | null;
   onModerate: (photoId: string, action: PhotoModerationAction) => void;
 }
@@ -20,6 +21,7 @@ export function PhotoGrid({
   photos,
   membersById,
   thumbUrls,
+  thumbLoading,
   canModerate,
   busyPhotoId,
   onModerate,
@@ -41,13 +43,13 @@ export function PhotoGrid({
         return (
           <div key={photo.id} className="photo-card">
             {thumb ? (
-              <img src={thumb} alt={`Photo by ${author}`} className="photo-thumb" loading="lazy" />
+              <img src={thumb} alt={`Photo by ${author}`} className="photo-thumb" loading="lazy" decoding="async" />
             ) : (
               <div
-                className="photo-thumb"
+                className={`photo-thumb ${thumbLoading ? "skeleton" : ""}`}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-lo)', fontSize: 12 }}
               >
-                Loading preview…
+                {thumbLoading ? "Loading preview…" : "Preview unavailable"}
               </div>
             )}
             <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -83,7 +85,7 @@ export function PhotoGrid({
                         type="button"
                         className="btn btn-sm"
                         style={{ flex: 1 }}
-                        disabled={busy}
+                        disabled={busy || busyPhotoId !== null}
                         onClick={() => onModerate(photo.id, 'approve')}
                       >
                         <Check size={13} />
@@ -92,7 +94,7 @@ export function PhotoGrid({
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
-                        disabled={busy}
+                        disabled={busy || busyPhotoId !== null}
                         onClick={() => onModerate(photo.id, 'reject')}
                         title="Reject upload"
                       >
@@ -107,7 +109,7 @@ export function PhotoGrid({
                           type="button"
                           className="btn btn-sm"
                           style={{ flex: 1 }}
-                          disabled={busy}
+                          disabled={busy || busyPhotoId !== null}
                           onClick={() => onModerate(photo.id, 'hide')}
                         >
                           <EyeOff size={13} />
@@ -118,7 +120,7 @@ export function PhotoGrid({
                           type="button"
                           className="btn btn-sm"
                           style={{ flex: 1 }}
-                          disabled={busy}
+                          disabled={busy || busyPhotoId !== null}
                           onClick={() => onModerate(photo.id, 'restore')}
                         >
                           {photo.status === 'hidden' ? <Eye size={13} /> : <RotateCcw size={13} />}
@@ -129,7 +131,7 @@ export function PhotoGrid({
                         <button
                           type="button"
                           className="btn btn-sm btn-danger"
-                          disabled={busy}
+                          disabled={busy || busyPhotoId !== null}
                           onClick={() => onModerate(photo.id, 'remove')}
                           title="Remove photo"
                         >

@@ -154,3 +154,8 @@ button {
   opacity: 0.04;
   animation: noise 1s steps(10) infinite;
 }
+
+.skeleton { background: linear-gradient(100deg, #ffffff08 30%, #ffffff15 50%, #ffffff08 70%); background-size: 220% 100%; animation: shimmer 1.5s ease-in-out infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.photo-card { transition: opacity 150ms ease, transform 150ms ease; min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .skeleton, .orb-1, .orb-2, .orb-3, .noise-overlay { animation: none !important; } .photo-card { transition: none; } }

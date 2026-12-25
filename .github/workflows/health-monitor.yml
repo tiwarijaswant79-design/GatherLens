@@ -1,0 +1,20 @@
+name: Synthetic health monitor
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+jobs:
+  health:
+    if: vars.SMOKE_BASE_URL != ''
+    runs-on: ubuntu-latest
+    env:
+      SMOKE_BASE_URL: ${{ vars.SMOKE_BASE_URL }}
+      P95_MAX_MS: ${{ vars.P95_MAX_MS || '1000' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run monitor

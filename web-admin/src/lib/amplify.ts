@@ -193,6 +193,7 @@ export class AmplifyAdminClient {
   }
 
   private token: string | null = null;
+  private refreshing: Promise<void> | null = null;
 
   private async call(path: string, init: RequestInit = {}): Promise<Response> {
     return fetch(`${this.baseUrl}${path}`, {
@@ -291,9 +292,12 @@ export class AmplifyAdminClient {
   }
 
   private async refreshToken(): Promise<void> {
-    const data = await this.parse<{ token: string }>(await this.call('/auth/token', { credentials: 'include' }));
-    this.token = data.token;
-    if (!this.userId) this.userId = jwtSubject(data.token);
+    if (!this.refreshing) this.refreshing = (async () => {
+      const data = await this.parse<{ token: string }>(await this.call('/auth/token', { credentials: 'include' }));
+      this.token = data.token;
+      if (!this.userId) this.userId = jwtSubject(data.token);
+    })().finally(() => { this.refreshing = null; });
+    await this.refreshing;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -328,10 +332,14 @@ export class AmplifyAdminClient {
     );
   }
 
-  fetchPhotos(eventId: string, limit = 300): Promise<PhotoDto[]> {
+  fetchPhotos(eventId: string, limit = 25, offset = 0, status = 'all'): Promise<PhotoDto[]> {
     return this.request<PhotoDto[]>(
-      `/rest/photos?select=*&event_id=eq.${encodeURIComponent(eventId)}&order=captured_at.desc&limit=${limit}`
+      `/rest/photos?select=*&event_id=eq.${encodeURIComponent(eventId)}&order=captured_at.desc,id.desc&limit=${limit}&offset=${offset}${status === 'all' ? '' : '&status=eq.' + encodeURIComponent(status)}`
     );
+  }
+
+  fetchGalleryCounts(eventId: string): Promise<Record<string, number>> {
+    return this.request(`/rest/gallery_counts?event_id=${encodeURIComponent(eventId)}`);
   }
 
   fetchAudit(eventId: string, limit = 50): Promise<AuditDto[]> {
@@ -415,11 +423,23 @@ export class AmplifyAdminClient {
     return withHostId(event);
   }
 
+  async fetchThumbnailBatch(paths: string[]): Promise<Record<string, string>> {
+    if (!paths.length) return {};
+    const rows = await this.request<Record<string, string>>('/rest/thumbnails', {
+      method: 'POST', body: JSON.stringify({ paths }),
+    });
+    return Object.fromEntries(Object.entries(rows).map(([path, data]) => [path, imageDataUrl(data)]));
+  }
+
   async createSignedDownloadUrl(objectPath: string, _expiresInSeconds = 3600): Promise<string> {
     const rows = await this.request<{ data: string }[]>(
       `/rest/photo_files?select=data&path=eq.${encodeURIComponent(objectPath)}`
     );
     if (!rows.length) throw new Error('Photo not found');
-    return `data:image/jpeg;base64,${rows[0].data}`;
+    return imageDataUrl(rows[0].data);
   }
+}
+
+function imageDataUrl(data: string): string {
+  return `data:image/${data.startsWith('UklGR') ? 'webp' : 'jpeg'};base64,${data}`;
 }

@@ -308,6 +308,13 @@ class AmplifyBackend(
     suspend fun fetchAudit(eventId: String, limit: Int = 50): List<AuditDto> =
         getList("audit_log?select=*&event_id=eq.${enc(eventId)}&order=at.desc&limit=$limit")
 
+    suspend fun downloadThumbnails(paths: List<String>): Map<String, ByteArray> {
+        require(paths.size in 1..12)
+        val params = buildJsonObject { putJsonArray("paths") { paths.forEach { add(it) } } }
+        val rows = authed("$baseUrl/rest/thumbnails") { post(params.toString().toRequestBody(jsonMedia)) }.jsonObject
+        return rows.mapValues { (_, value) -> Base64.getDecoder().decode(value.jsonPrimitive.content) }
+    }
+
     suspend fun downloadBytes(path: String): ByteArray {
         val rows = authed("$baseUrl/rest/photo_files?select=data&path=eq.${enc(path)}") { get() }.jsonArray
         val data = rows.firstOrNull()?.jsonObject?.get("data")?.jsonPrimitive?.contentOrNull

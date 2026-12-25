@@ -17,3 +17,19 @@ web-admin/dist/
 web-admin/.vercel/
 *.local
 
+
+node_modules/
+.wrangler/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.tsbuildinfo
+*.backup
+*.bak
+*.pem
+*.p12
+*.key
+releases/*.apk
+backup/

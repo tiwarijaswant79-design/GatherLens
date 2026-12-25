@@ -106,6 +106,36 @@ class PhotoRepository(
             lastError = null
         )
 
+    /** Batch thumbnail fetch; each returned path was authorized by server-side RLS. */
+    suspend fun cloudThumbFiles(paths: List<String>): Map<String, File> {
+        val distinct = paths.distinct().filter { it.isNotBlank() }
+        val result = mutableMapOf<String, File>()
+        val missing = distinct.filter { path ->
+            val file = File(viewCacheDir, path.replace('/', '_'))
+            if (file.exists() && file.length() > 0) { result[path] = file; false } else true
+        }
+        val backend = backendProvider() ?: return result
+        for (batch in missing.chunked(12)) {
+            try {
+                val data = backend.downloadThumbnails(batch)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    data.forEach { (path, bytes) ->
+                        if (path in batch && bytes.isNotEmpty()) {
+                            val file = File(viewCacheDir, path.replace('/', '_'))
+                            file.writeBytes(bytes)
+                            result[path] = file
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Oracle may not be configured yet; retry on next gallery synchronization.
+            }
+        }
+        return result
+    }
+
     /** Downloads a cloud photo once into the cache and returns the file. */
     suspend fun cloudFile(path: String): File? {
         val file = File(viewCacheDir, path.replace('/', '_'))

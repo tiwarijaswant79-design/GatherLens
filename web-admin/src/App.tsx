@@ -35,6 +35,7 @@ import { JoinEventPanel } from './components/JoinEventPanel';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { AmbientBackground } from './components/AmbientBackground';
 
+const PAGE_SIZE = 24;
 const STORAGE_KEY = 'gatherlens_admin_backend_v2';
 
 function loadSavedConfig(): BackendConfig | null {
@@ -75,9 +76,20 @@ function AppContent() {
 
   const [members, setMembers] = useState<MemberDto[]>([]);
   const [photos, setPhotos] = useState<PhotoDto[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [audit, setAudit] = useState<AuditDto[]>([]);
   const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [page, setPage] = useState(0);
+  const [hasNext, setHasNext] = useState(false);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [thumbLoading, setThumbLoading] = useState(false);
+  const detailVersion = useRef(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim().toLowerCase()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
   const [tab, setTab] = useState<'gallery' | 'members' | 'audit'>('gallery');
   const [photoFilter, setPhotoFilter] = useState<'all' | 'pending' | 'confirmed' | 'hidden' | 'removed'>('all');
   const [busyPhotoId, setBusyPhotoId] = useState<string | null>(null);
@@ -118,49 +130,50 @@ function AppContent() {
   const loadEventDetail = useCallback(
     async (eventId: string, silent = false) => {
       if (!client) return;
+      const version = ++detailVersion.current;
       if (!silent) setLoadingDetail(true);
       try {
-        const [mList, pList, aList] = await Promise.all([
+        const [mList, pList, aList, totals] = await Promise.all([
           client.fetchMembers(eventId),
-          client.fetchPhotos(eventId),
+          client.fetchPhotos(eventId, PAGE_SIZE + 1, page * PAGE_SIZE, photoFilter),
           client.fetchAudit(eventId),
+          client.fetchGalleryCounts(eventId),
         ]);
         // Do not overwrite a just-completed moderation action with a stale poll.
-        if (silent && mutatingRef.current) return;
+        if (version !== detailVersion.current || (silent && mutatingRef.current)) return;
+        setCounts(totals);
         setMembers(mList);
-        setPhotos(pList);
+        setHasNext(pList.length > PAGE_SIZE);
+        const visible = pList.slice(0, PAGE_SIZE);
+        setPhotos(visible);
         setAudit(aList);
 
-        const nextThumbs: Record<string, string> = { ...thumbsRef.current };
-        const missing = pList.slice(0, 60).filter((p) => !nextThumbs[p.id]);
-        if (missing.length > 0) {
-          const entries = await Promise.all(
-            missing.map(async (p) => {
-              try {
-                const signed = await client.createSignedDownloadUrl(
-                  p.thumb_path || p.storage_path,
-                  3600
-                );
-                return [p.id, signed] as const;
-              } catch {
-                return null;
-              }
-            })
-          );
-          for (const item of entries) {
-            if (item) nextThumbs[item[0]] = item[1];
-          }
-          if (silent && mutatingRef.current) return;
+        const nextThumbs: Record<string, string> = {};
+        for (const p of visible) if (thumbsRef.current[p.id]) nextThumbs[p.id] = thumbsRef.current[p.id];
+        const missing = visible.filter(p => p.thumb_path && !nextThumbs[p.id]);
+        setThumbLoading(missing.length > 0);
+        for (let i = 0; i < missing.length; i += 12) {
+          const chunk = missing.slice(i, i + 12);
+          try {
+            const batch = await client.fetchThumbnailBatch(chunk.map(p => p.thumb_path));
+            for (const p of chunk) if (batch[p.thumb_path]) nextThumbs[p.id] = batch[p.thumb_path];
+          } catch { /* keep gallery metadata usable if storage is pending */ }
+          if (version !== detailVersion.current) return;
+          thumbsRef.current = { ...nextThumbs };
+          setThumbUrls({ ...nextThumbs });
+        }
+        if (version === detailVersion.current) {
           thumbsRef.current = nextThumbs;
           setThumbUrls(nextThumbs);
+          setThumbLoading(false);
         }
       } catch (err) {
         if (!silent) showToast(err instanceof Error ? err.message : 'Failed to refresh event');
       } finally {
-        if (!silent) setLoadingDetail(false);
+        if (version === detailVersion.current) { setLoadingDetail(false); setThumbLoading(false); }
       }
     },
-    [client, showToast]
+    [client, showToast, page, photoFilter]
   );
 
   useEffect(() => {
@@ -173,6 +186,8 @@ function AppContent() {
     if (client && selectedEventId) {
       thumbsRef.current = {};
       setThumbUrls({});
+      setPhotos([]);
+      setCounts({});
       void loadEventDetail(selectedEventId);
     } else {
       thumbsRef.current = {};
@@ -181,18 +196,19 @@ function AppContent() {
       setAudit([]);
       setThumbUrls({});
     }
+    return () => { detailVersion.current++; };
   }, [client, selectedEventId, loadEventDetail]);
 
   // Live approval queue: poll lightly and only download thumbnails for new photos.
   useEffect(() => {
     if (!client || !selectedEventId) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !mutatingRef.current) {
+      if (document.visibilityState === 'visible' && !mutatingRef.current && !loadingDetail && !thumbLoading) {
         void loadEventDetail(selectedEventId, true);
       }
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [client, selectedEventId, loadEventDetail]);
+  }, [client, selectedEventId, loadEventDetail, loadingDetail, thumbLoading]);
 
   const selectedEvent = useMemo(
     () => events.find((e) => e.id === selectedEventId) ?? null,
@@ -243,6 +259,7 @@ function AppContent() {
     setTab('gallery');
     setPhotoFilter('all');
     setSelectedEventId(null);
+    setPage(0);
   };
 
   const handleDisconnect = () => {
@@ -263,6 +280,8 @@ function AppContent() {
     if (!client) throw new Error('Please sign in again.');
     const result = await client.joinEvent(inviteCode, displayName);
     await loadEvents();
+    setPage(0);
+    setPhotoFilter('all');
     setSelectedEventId(result.event.id);
     setTab('gallery');
     showToast(
@@ -278,6 +297,8 @@ function AppContent() {
     try {
       const res = await client.createEvent(input);
       setEvents((prev) => [res.event, ...prev]);
+      setPage(0);
+      setPhotoFilter('all');
       setSelectedEventId(res.event.id);
       showToast(`Created "${res.event.name}" — QR ready for guests`);
     } finally {
@@ -286,9 +307,13 @@ function AppContent() {
   };
 
   const handleModerate = async (photoId: string, action: PhotoModerationAction) => {
-    if (!client || !actorId) return;
+    if (!client || !actorId || mutatingRef.current) return;
     mutatingRef.current = true;
+    detailVersion.current++;
     setBusyPhotoId(photoId);
+    const previous = photos.find(p => p.id === photoId);
+    const status: PhotoDto['status'] = action === 'hide' ? 'hidden' : action === 'remove' || action === 'reject' ? 'removed' : 'confirmed';
+    setPhotos(prev => prev.map(p => p.id === photoId ? { ...p, status } : p));
     try {
       const updated = await client.moderatePhoto(actorId, photoId, action);
       setPhotos((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
@@ -304,14 +329,15 @@ function AppContent() {
           : 'removed';
       showToast(`Photo ${verb}`);
       if (selectedEventId) {
-        const aList = await client.fetchAudit(selectedEventId);
-        setAudit(aList);
+        void client.fetchAudit(selectedEventId).then(setAudit).catch(() => {});
       }
     } catch (err) {
+      if (previous) setPhotos(prev => prev.map(p => p.id === photoId ? previous : p));
       showToast(err instanceof Error ? err.message : 'Moderation failed');
     } finally {
       setBusyPhotoId(null);
       mutatingRef.current = false;
+      if (selectedEventId) void loadEventDetail(selectedEventId, true);
     }
   };
 
@@ -362,6 +388,8 @@ function AppContent() {
     try {
       await client.deleteEvent(eventId);
       setEvents((prev) => prev.filter((e) => e.id !== eventId));
+      setPage(0);
+      setPhotoFilter('all');
       setSelectedEventId((prev) => (prev === eventId ? null : prev));
       setMembers([]);
       setPhotos([]);
@@ -401,13 +429,13 @@ function AppContent() {
 
   if (!config) {
     return (
-      <AuthScreen defaultUrl={__BACKEND_URL__} defaultKey={__BACKEND_KEY__} onAuthenticated={handleAuthenticated} />
+      <AuthScreen defaultUrl={__BACKEND_URL__ || window.location.origin} defaultKey={__BACKEND_KEY__ || 'public'} onAuthenticated={handleAuthenticated} />
     );
   }
 
-  const confirmedCount = photos.filter((p) => p.status === 'confirmed').length;
-  const hiddenCount = photos.filter((p) => p.status === 'hidden').length;
-  const pendingPhotos = photos.filter((p) => p.status === 'pending');
+  const confirmedCount = counts.confirmed ?? 0;
+  const hiddenCount = counts.hidden ?? 0;
+  const pendingPhotoCount = counts.pending ?? 0;
   const pendingMembers = members.filter((m) => m.status === 'pending');
 
   return (
@@ -535,9 +563,10 @@ function AppContent() {
             </div>
           )}
 
+          <input className="input mb-2" aria-label="Search events" placeholder="Search events…" value={search} onChange={e => setSearch(e.target.value)} />
           <div className="flex flex-col gap-2">
             {loadingEvents && events.length === 0 && (
-              <div className="glass rounded-2xl p-4 text-xs text-zinc-400">Loading events…</div>
+              <div aria-label="Loading events" className="space-y-2">{[1,2,3].map(i => <div key={i} className="skeleton h-16 rounded-2xl" />)}</div>
             )}
             {events.length === 0 && !loadingEvents && (
               <div className="glass rounded-2xl p-4 text-xs text-zinc-400 leading-relaxed">
@@ -550,11 +579,12 @@ function AppContent() {
                 )}
               </div>
             )}
-            {events.map((ev) => (
+            {debouncedSearch && !events.some(ev => ev.name.toLowerCase().includes(debouncedSearch)) && <p className="text-xs text-zinc-400 p-3">No matching events.</p>}
+            {events.filter(ev => ev.name.toLowerCase().includes(debouncedSearch)).map((ev) => (
               <button
                 key={ev.id}
                 type="button"
-                onClick={() => setSelectedEventId(ev.id)}
+                onClick={() => { setPage(0); setPhotoFilter('all'); setSelectedEventId(ev.id); }}
                 className={`w-full text-left p-3.5 rounded-2xl border transition-all flex flex-col gap-1 ${
                   ev.id === selectedEventId
                     ? `glass-strong border-white/25 ring-1 ${theme.ring}`
@@ -585,15 +615,15 @@ function AppContent() {
                     {canManage ? (
                       <>
                         {confirmedCount} live photos • {hiddenCount} hidden • {members.length} members
-                        {(pendingPhotos.length > 0 || pendingMembers.length > 0) &&
-                          ` • ${pendingPhotos.length} upload${pendingPhotos.length === 1 ? '' : 's'} and ${pendingMembers.length} member${pendingMembers.length === 1 ? '' : 's'} awaiting approval`}
+                        {(pendingPhotoCount > 0 || pendingMembers.length > 0) &&
+                          ` • ${pendingPhotoCount} upload${pendingPhotoCount === 1 ? '' : 's'} and ${pendingMembers.length} member${pendingMembers.length === 1 ? '' : 's'} awaiting approval`}
                       </>
                     ) : waitingForApproval ? (
                       <>Requested as {selectedMember?.display_name || config.name || 'Guest'} • waiting for host approval</>
                     ) : membershipRemoved ? (
                       <>Your membership in this event is no longer active</>
                     ) : (
-                      <>{confirmedCount} live photo{confirmedCount === 1 ? '' : 's'} in this event&apos;s shared gallery</>
+                      <>{confirmedCount} live photo{confirmedCount === 1 ? '' : 's'} in this event's shared gallery</>
                     )}
                   </p>
                 </div>
@@ -634,7 +664,7 @@ function AppContent() {
                 </div>
               ) : (
                 <>
-              {canManage && (pendingMembers.length > 0 || pendingPhotos.length > 0) && (
+              {canManage && (pendingMembers.length > 0 || pendingPhotoCount > 0) && (
                 <div className="glass rounded-3xl p-4 border border-amber-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-300 shrink-0">
@@ -644,7 +674,7 @@ function AppContent() {
                       <p className="text-sm font-semibold text-white">Approval queue</p>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         {pendingMembers.length} member{pendingMembers.length === 1 ? '' : 's'} waiting to join by display name •{' '}
-                        {pendingPhotos.length} upload{pendingPhotos.length === 1 ? '' : 's'} waiting to be published to the live gallery
+                        {pendingPhotoCount} upload{pendingPhotoCount === 1 ? '' : 's'} waiting to be published to the live gallery
                       </p>
                     </div>
                   </div>
@@ -659,17 +689,17 @@ function AppContent() {
                         Review members ({pendingMembers.length})
                       </button>
                     )}
-                    {pendingPhotos.length > 0 && (
+                    {pendingPhotoCount > 0 && (
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() => {
                           setTab('gallery');
-                          setPhotoFilter('pending');
+                          setPage(0); setPhotoFilter('pending');
                         }}
                       >
                         <Check className="w-3.5 h-3.5" />
-                        Review uploads ({pendingPhotos.length})
+                        Review uploads ({pendingPhotoCount})
                       </button>
                     )}
                   </div>
@@ -716,9 +746,9 @@ function AppContent() {
                             key={f}
                             type="button"
                             className={`btn btn-sm capitalize ${photoFilter === f ? 'btn-primary' : ''}`}
-                            onClick={() => setPhotoFilter(f)}
+                            onClick={() => { setPage(0); setPhotoFilter(f); }}
                           >
-                            {f === 'pending' ? `pending (${pendingPhotos.length})` : f}
+                            {f}
                           </button>
                         ))}
                       </div>
@@ -727,14 +757,22 @@ function AppContent() {
 
                   <div className="glass rounded-3xl p-5 min-h-[360px]">
                     {(!canManage || tab === 'gallery') && (
-                      <PhotoGrid
+                      <div>
+                      {loadingDetail ? <div className="photo-grid" aria-label="Loading gallery">{Array.from({length:6},(_,i) => <div key={i} className="skeleton aspect-square rounded-xl" />)}</div> : <PhotoGrid
                         photos={canManage ? filteredPhotos : photos}
                         membersById={membersById}
                         thumbUrls={thumbUrls}
+                        thumbLoading={thumbLoading}
                         canModerate={canManage}
                         busyPhotoId={busyPhotoId}
                         onModerate={(id, action) => void handleModerate(id, action)}
-                      />
+                      />}
+                      <div className="flex items-center justify-between gap-2 mt-4">
+                        <button className="btn btn-sm" disabled={page === 0 || loadingDetail} onClick={() => setPage(p => p - 1)}>Previous</button>
+                        <span className="text-xs text-zinc-400">Page {page + 1}</span>
+                        <button className="btn btn-sm" disabled={!hasNext || loadingDetail} onClick={() => setPage(p => p + 1)}>Next</button>
+                      </div>
+                      </div>
                     )}
 
                     {canManage && tab === 'members' && (

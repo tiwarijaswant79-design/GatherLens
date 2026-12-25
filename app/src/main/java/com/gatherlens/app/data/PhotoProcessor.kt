@@ -18,7 +18,7 @@ class PhotoProcessor {
 
     data class Processed(
         val fullJpeg: ByteArray,
-        val thumbJpeg: ByteArray,
+        val thumbJpeg: ByteArray // WebP thumbnail bytes; logical legacy .jpg path retained,
         val width: Int,
         val height: Int,
         val sha256: String,
@@ -85,7 +85,9 @@ class PhotoProcessor {
             oriented
         }
         val thumbBytes = ByteArrayOutputStream().use { out ->
-            thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            @Suppress("DEPRECATION")
+            val format = if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+            check(thumbBitmap.compress(format, 82, out)) { "Could not encode thumbnail" }
             out.toByteArray()
         }
 

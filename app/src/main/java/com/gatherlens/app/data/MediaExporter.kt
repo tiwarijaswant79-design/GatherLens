@@ -18,11 +18,15 @@ object MediaExporter {
 
     fun save(context: Context, bytes: ByteArray, displayName: String): Result<String> = runCatching {
         require(bytes.isNotEmpty()) { "Empty image" }
+        val webp = bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP"
+        val mime = if (webp) "image/webp" else "image/jpeg"
+        val actualName = if (webp) displayName.substringBeforeLast('.') + ".webp" else displayName
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.DISPLAY_NAME, actualName)
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
                 put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/GatherLens")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
@@ -32,7 +36,7 @@ object MediaExporter {
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
-            "Saved to Pictures/GatherLens/$displayName"
+            "Saved to Pictures/GatherLens/$actualName"
         } else {
             @Suppress("DEPRECATION")
             val dir = File(
@@ -40,9 +44,9 @@ object MediaExporter {
                 "GatherLens"
             )
             if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Could not create Pictures/GatherLens")
-            val file = File(dir, displayName)
+            val file = File(dir, actualName)
             file.writeBytes(bytes)
-            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mime), null)
             "Saved to ${file.absolutePath}"
         }
     }

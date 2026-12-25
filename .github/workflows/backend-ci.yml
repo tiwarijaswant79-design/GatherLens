@@ -1,0 +1,41 @@
+name: Backend and web CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: gatherlens
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix web-admin
+      - run: npm run check
+      - name: Migrations and database integration tests
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-only
+          PGDATABASE: gatherlens
+        run: |
+          for f in migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f" || exit 1; done
+          psql -v ON_ERROR_STOP=1 -f tests/schema.sql
