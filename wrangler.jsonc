@@ -12,6 +12,12 @@
       "/rest/*"
     ]
   },
+  "r2_buckets": [
+    {
+      "binding": "PHOTO_BUCKET",
+      "bucket_name": "gtaherlens"
+    }
+  ],
   "observability": {
     "enabled": true
   },

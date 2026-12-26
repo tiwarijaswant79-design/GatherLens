@@ -195,7 +195,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, account: @Composab
                     "- Zero-gallery default, not zero RAM - the camera still needs memory while a shot is processed.\n" +
                         "- Pending shots sit encrypted on this phone (Android Keystore AES-GCM) and are deleted after cloud confirmation. " +
                         "Cloud copies rely on Neon row-level security; do not describe them as end-to-end encrypted.\n" +
-                        "- Storage is limited by your Oracle Object Storage plan - GatherLens does not offer unlimited free storage.\n" +
+                        "- Storage is limited by your Cloudflare R2 storage allowance and plan - GatherLens does not offer unlimited free storage.\n" +
                         "- Uploads need a network; offline shots sync automatically via WorkManager when you reconnect.\n" +
                         "- AI grouping is metadata-only by day and moment (opt-in). Face/outfit grouping and natural-language search are roadmap mocks, not implemented.\n" +
                         "- Retention and event expiry fields are policy placeholders with a simulated purge in this prototype."

@@ -1,7 +1,7 @@
 // GatherLens API on Cloudflare Workers. Same /auth + /rest contract the Android and web clients already use.
 import { neon } from '@neondatabase/serverless';
 import { argon2idAsync } from '@noble/hashes/argon2.js';
-import { AwsClient } from 'aws4fetch';
+import { createPhotoStorage, storageReady, thumbPath, objectRef, keyFromRef, thumbnailCacheKey } from './storage.js';
 
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -48,10 +48,7 @@ async function hashPw(sql, pw) {
   const [row] = await sql`select crypt(${await sha(pw)}, gen_salt('bf', 12)) as hash`;
   return row.hash;
 }
-const storageReady = env => ['OCI_ACCESS_KEY','OCI_SECRET_KEY','OCI_REGION','OCI_NAMESPACE','OCI_BUCKET'].every(k => Boolean(env[k]));
-const thumbPath = /^events\/[0-9a-f-]{36}\/thumbs\/[0-9a-f-]{36}\.jpg$/;
-const storageKey = /^[0-9a-f-]{36}\/events\/[0-9a-f-]{36}\/(originals|thumbs)\/[0-9a-f-]{36}\.jpg$/;
-let storageFailures = 0, storageRetryAfter = 0;
+const storage = createPhotoStorage();
 let cacheRetryAfter = 0;
 async function cache(env, command) {
   if (!env.REDIS_REST_URL || !env.REDIS_REST_TOKEN || Date.now() < cacheRetryAfter) return null;
@@ -64,25 +61,6 @@ async function cache(env, command) {
     return (await r.json()).result ?? null;
   } catch { cacheRetryAfter = Date.now() + 30000; return null; }
 }
-const toBase64 = bytes => {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return btoa(s);
-};
-// Only call after an RLS-authorized row has been fetched. Cache never stores permission decisions.
-async function photoData(env, row, ctx) {
-  if (!row.data?.startsWith('oci:')) return row.data;
-  const key = row.data.slice(4);
-  if (!storageKey.test(key)) fail(500, 'Invalid stored object key.');
-  const isThumb = key.includes('/thumbs/');
-  const ck = 'gl:thumb:v1:' + key;
-  const cached = isThumb ? await cache(env, ['GET', ck]) : null;
-  if (typeof cached === 'string') return cached;
-  const bytes = new Uint8Array(await (await oci(env, 'GET', key)).arrayBuffer());
-  const data = toBase64(bytes);
-  if (isThumb && data.length <= 400000) ctx.waitUntil(cache(env, ['SET', ck, data, 'EX', 120]));
-  return data;
-}
 async function thumbnails(req, env, sql, uid, ctx) {
   if (req.method !== 'POST') fail(405, 'Method not allowed.');
   const { paths } = await req.json();
@@ -91,23 +69,23 @@ async function thumbnails(req, env, sql, uid, ctx) {
   const result = {};
   for (let i = 0; i < rows.length; i += 4) {
     await Promise.all(rows.slice(i, i + 4).map(async row => {
-      try { result[row.path] = await photoData(env, row, ctx); }
+      try { result[row.path] = await storage.photoData(env, row, ctx, cache); }
       catch (e) { if (!e.status || e.status >= 500) throw e; }
     }));
   }
   return json(result);
 }
-async function drainStorageJobs(env) {
+async function drainStorageJobs(env, connect) {
   if (!storageReady(env)) return;
-  const sql = neon(env.DATABASE_URL);
+  const sql = connect(env.DATABASE_URL);
   const jobs = await sql`update gl_storage_jobs set available_at = now() + interval '5 minutes', attempts = attempts + 1
-    where object_key in (select object_key from gl_storage_jobs where available_at <= now() order by available_at limit 10 for update skip locked)
+    where object_key in (select object_key from gl_storage_jobs where object_key like 'r2:%' and available_at <= now() order by available_at limit 10 for update skip locked)
     returning object_key, attempts`;
   for (const job of jobs) {
     try {
-      if (!storageKey.test(job.object_key)) throw new Error('Invalid object key');
-      await oci(env, 'DELETE', job.object_key);
-      await cache(env, ['DEL','gl:thumb:v1:' + job.object_key]);
+      const key = keyFromRef(job.object_key);
+      await storage.remove(env, key);
+      if (key.includes('/thumbs/')) await cache(env, ['DEL',thumbnailCacheKey(key)]);
       await sql`delete from gl_storage_jobs where object_key = ${job.object_key}`;
     } catch {
       const seconds = Math.min(3600, 30 * 2 ** Math.min(job.attempts, 7));
@@ -115,23 +93,6 @@ async function drainStorageJobs(env) {
       console.log(JSON.stringify({level:'warn', event:'storage_job_retry', attempts:job.attempts}));
     }
   }
-}
-
-async function oci(env, method, key, body) {
-  if (!storageReady(env)) fail(503, 'Photo storage is not configured yet.');
-  if (Date.now() < storageRetryAfter) fail(503, 'Photo storage temporarily unavailable. Try again soon.');
-  const aws = new AwsClient({ accessKeyId: env.OCI_ACCESS_KEY, secretAccessKey: env.OCI_SECRET_KEY, region: env.OCI_REGION, service: 's3' });
-  const url = `https://${env.OCI_NAMESPACE}.compat.objectstorage.${env.OCI_REGION}.oraclecloud.com/${env.OCI_BUCKET}/${key}`;
-  let res;
-  try {
-    res = await aws.fetch(url, { method, body, signal: AbortSignal.timeout(10000) });
-    if (!res.ok && !(method === 'DELETE' && res.status === 404)) throw new Error('Storage response failed');
-    storageFailures = 0;
-  } catch {
-    if (++storageFailures >= 3) storageRetryAfter = Date.now() + 30000;
-    fail(502, 'Photo storage is unavailable.');
-  }
-  return res;
 }
 
 async function session(sql, req) {
@@ -184,7 +145,7 @@ async function auth(path, req, env, sql, url) {
     { 'Set-Cookie': `gl_session=${token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax` });
 }
 
-async function rpc(name, req, env, sql, uid, ctx) {
+async function rpc(name, req, env, sql, uid, ctx, connect) {
   if (!RPCS.includes(name) || req.method !== 'POST') fail(404, 'Not found.');
   const args = await req.json();
   let upload;
@@ -194,9 +155,10 @@ async function rpc(name, req, env, sql, uid, ctx) {
     if (!args.p_path.startsWith(`events/${args.p_event_id}/`)) fail(400, 'Photo event mismatch.');
     const [allowed] = await asUser(sql, uid, "select e.id from public.events e join public.members m on m.event_id=e.id where e.id=$1 and m.user_id=$2 and m.status='active' and e.status='active' and (e.end_at is null or e.end_at>=now())", [args.p_event_id,uid]);
     if (!allowed) fail(403, 'You cannot upload to this event.');
-    const [existing] = await asUser(sql, uid, 'select path,user_id from public.photo_files where path=$1', [args.p_path]);
+    const [existing] = await asUser(sql, uid, 'select path,user_id,left(data,4) as storage_prefix from public.photo_files where path=$1', [args.p_path]);
     if (existing) {
       if (existing.user_id !== uid) fail(409, 'Photo path already exists.');
+      if (existing.storage_prefix === 'oci:') fail(409, 'This photo is in legacy storage and must be migrated before retrying.');
       return json({path: args.p_path});
     }
     if (typeof args.p_data !== 'string' || args.p_data.length > (thumbPath.test(args.p_path) ? 400000 : 10000000)) fail(413, 'Photo too large.');
@@ -206,16 +168,16 @@ async function rpc(name, req, env, sql, uid, ctx) {
     const jpeg = bytes[0] === 255 && bytes[1] === 216;
     const webp = bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP';
     if (!jpeg && !(thumbPath.test(args.p_path) && webp)) fail(400, 'Invalid photo format.');
-    upload = { key: `${uid}/${args.p_path}`, bytes };
-    args.p_data = `oci:${upload.key}`;
+    upload = { key: `${uid}/${args.p_path}`, bytes, contentType: webp ? 'image/webp' : 'image/jpeg' };
+    args.p_data = objectRef(upload.key);
   }
   const keys = Object.keys(args);
   if (!keys.every(k => ID.test(k))) fail(400, 'Bad parameter.');
   const call = `select to_jsonb(public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')})) as r`;
   // Store the object first: the database row must never point at a missing file.
-  if (upload) await oci(env, 'PUT', upload.key, upload.bytes);
+  if (upload) await storage.put(env, upload.key, upload.bytes, upload.contentType);
   const [row] = await asUser(sql, uid, call, keys.map(k => args[k]));
-  if (name === 'delete_event') ctx.waitUntil(drainStorageJobs(env).catch(() => console.log('Storage cleanup deferred')));
+  if (name === 'delete_event') ctx.waitUntil(drainStorageJobs(env, connect).catch(() => console.log('Storage cleanup deferred')));
   return json(row?.r ?? null);
 }
 
@@ -236,18 +198,20 @@ async function read(table, env, sql, uid, url, ctx) {
   const offset = Math.max(parseInt(q.get('offset')) || 0, 0);
   const rows = await asUser(sql, uid,
     `select ${select} from public.${table}${where.length ? ` where ${where.join(' and ')}` : ''}${order ? ` order by ${order}` : ''} limit ${limit} offset ${offset}`, params);
-  if (table === 'photo_files') for (const r of rows) if (r.data?.startsWith('oci:')) r.data = await photoData(env, r, ctx);
+  if (table === 'photo_files') for (const r of rows) if (typeof r.data === 'string') r.data = await storage.photoData(env, r, ctx, cache);
   return json(rows);
 }
 
-export default {
-  async scheduled(_event, env, ctx) { ctx.waitUntil(drainStorageJobs(env)); },
+// Dependency injection is for route tests; production always uses the Neon driver.
+export function createWorker(connect = neon) {
+return {
+  async scheduled(_event, env, ctx) { ctx.waitUntil(drainStorageJobs(env, connect)); },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const [, root, ...rest] = url.pathname.split('/');
     if (url.pathname === '/healthz') {
       const ready = Boolean(env.DATABASE_URL && env.AUTH_SECRET && env.AUTH_SECRET.length >= 32);
-      return json({ status: ready ? 'configured' : 'unconfigured', storage: storageReady(env) ? 'configured' : 'pending' }, ready ? 200 : 503);
+      return json({ status: ready ? 'configured' : 'unconfigured', storage: storageReady(env) ? 'configured' : 'pending', storage_provider: 'r2' }, ready ? 200 : 503);
     }
     if (root !== 'auth' && root !== 'rest') return env.ASSETS.fetch(req);
     const started = Date.now(), requestId = crypto.randomUUID();
@@ -260,7 +224,7 @@ export default {
       const limiter = root === 'auth' ? env.AUTH_LIMIT : env.API_LIMIT;
       if (!(await limiter.limit({ key: ip })).success) fail(429, 'Too many requests. Try again in a minute.');
       if (Number(req.headers.get('Content-Length')) > 11_000_000) fail(413, 'Upload too large.');
-      const sql = neon(env.DATABASE_URL);
+      const sql = connect(env.DATABASE_URL);
       let response;
       if (root === 'auth') response = await auth(rest.join('/'), req, env, sql, url);
       else {
@@ -271,7 +235,7 @@ export default {
           const rows = await asUser(sql, uid, 'select status,count(*)::int as count from public.photos where event_id=$1 group by status', [eventId]);
           response = json(Object.fromEntries(rows.map(r => [r.status,r.count])));
         } else response = rest[0] === 'thumbnails' ? await thumbnails(req, env, sql, uid, ctx)
-          : rest[0] === 'rpc' ? await rpc(rest[1], req, env, sql, uid, ctx) : await read(rest[0], env, sql, uid, url, ctx);
+          : rest[0] === 'rpc' ? await rpc(rest[1], req, env, sql, uid, ctx, connect) : await read(rest[0], env, sql, uid, url, ctx);
       }
       status = response.status;
       response.headers.set('X-Request-ID', requestId);
@@ -284,3 +248,6 @@ export default {
     }
   },
 };
+}
+
+export default createWorker();

@@ -130,7 +130,7 @@ class PhotoRepository(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Oracle may not be configured yet; retry on next gallery synchronization.
+                // R2 storage may not be configured yet; retry on next gallery synchronization.
             }
         }
         return result
