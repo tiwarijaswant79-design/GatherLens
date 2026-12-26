@@ -24,7 +24,7 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Capture -> encrypted vault -> signed URL upload (thumbnail first, then original)
+ * Capture -> encrypted vault -> authenticated Worker/R2 upload (thumbnail first, then original)
  * -> idempotent metadata commit -> delete local full-res copy.
  *
  * The photo only becomes CONFIRMED (and visible in the live gallery) after the server

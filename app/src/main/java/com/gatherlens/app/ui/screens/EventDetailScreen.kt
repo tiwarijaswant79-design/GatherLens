@@ -341,7 +341,7 @@ fun EventDetailScreen(
                                 )
                                 Text(
                                     if (needsAttention > 0)
-                                        "$needsAttention need attention. Check your connection and backend settings, then retry."
+                                        "$needsAttention need attention. Review the upload error below, then retry."
                                     else
                                         "Encrypted in the local vault. WorkManager uploads automatically when you are online.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -362,6 +362,14 @@ fun EventDetailScreen(
                                     modifier = Modifier.width(78.dp)
                                 )
                                 StatusBadge(job.state)
+                            }
+                            if (!job.lastError.isNullOrBlank()) {
+                                Text(
+                                    job.lastError.take(240),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (job.state == PhotoStatus.NEEDS_ATTENTION) Danger else TextLo,
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                                )
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -432,7 +440,7 @@ fun EventDetailScreen(
                 Spacer(Modifier.height(14.dp))
                 InfoNote(
                     "How uploads work: each shot is compressed into a thumbnail + original, encrypted in a temporary local vault while pending, " +
-                        "uploaded directly to your own cloud bucket with short-lived signed URLs, then committed with a device-generated photo id. " +
+                        "uploaded through the authenticated Cloudflare Worker to private R2 storage, then registered in Neon with a device-generated photo id. " +
                         "The local full-res copy is deleted only after the cloud confirms it. Retention and expiry fields are stored as policy; automated purge is simulated in this prototype."
                 )
                 Spacer(Modifier.height(28.dp))

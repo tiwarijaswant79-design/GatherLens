@@ -93,7 +93,7 @@ test('missing binding and R2 errors return retryable statuses with cooldown', as
 // Mock the authorized SQL boundary, but use the actual request handlers, HMAC and R2 code.
 function routeFixture() {
   const { bucket,objects,calls }=bucketFixture();
-  const records=new Map(), jobs=new Map(), queries=[];
+  const records=new Map(), photos=new Map(), jobs=new Map(), queries=[];
   let allowed=true, visible=true;
   const sql=async (parts,...params)=>{
     const q=parts.join('?'); queries.push(q);
@@ -125,6 +125,16 @@ function routeFixture() {
           assert.equal(objects.has(uid+'/'+params[1]),true,'object exists before SQL pointer');
           records.set(params[1],{path:params[1],data:params[2]});
           result=[{r:{path:params[1]}}];
+        } else if(q.startsWith('select to_jsonb(public.commit_photo')) {
+          assert.equal(q,'select to_jsonb(public.commit_photo(p_photo_id => $1, p_event_id => $2, p_bytes => $3, p_width => $4, p_height => $5, p_sha256 => $6, p_phash => $7, p_captured_at => $8)) as r');
+          assert.equal(params[0],photoId);
+          assert.equal(params[1],eventId);
+          assert.match(params[5],/^[a-f0-9]{64}$/);
+          assert.ok(records.has(thumb) && records.has(original));
+          if (!photos.has(photoId)) photos.set(photoId,{id:photoId,event_id:eventId,sha256:params[5],status:'pending'});
+          result=[{r:photos.get(photoId)}];
+        } else if(q.startsWith('select "sha256" from public.photos')) {
+          result=[...photos.values()].map(p=>({sha256:p.sha256}));
         } else if(q.startsWith('select path,data from public.photo_files')) {
           result=visible?params[0].map(p=>records.get(p)).filter(Boolean):[];
         } else if(q.startsWith('select "data" from public.photo_files')) {
@@ -148,7 +158,7 @@ function routeFixture() {
     method:body===undefined?'GET':'POST', headers: authenticated ? {Authorization:'Bearer '+header+'.'+payload+'.'+sig} : {},
     ...(body===undefined?{}:{body:JSON.stringify(body)})
   }),env,ctx);
-  return {bucket,objects,calls,records,jobs,queries,request,worker,env,ctx,
+  return {bucket,objects,calls,records,photos,jobs,queries,request,worker,env,ctx,
     denyUpload(){allowed=false;},denyRead(){visible=false;}};
 }
 
@@ -182,4 +192,28 @@ test('real Worker upload/read routes preserve base64 contract, enforce SQL autho
   await f.ctx.flush();
   assert.equal(f.objects.size,0);
   assert.deepEqual([...f.jobs.keys()],[uid+'/'+thumb]);
+});
+
+test('Android can commit uploaded R2 files, retry safely, and read numeric SQL identifiers', async () => {
+  const f=routeFixture();
+  const upload=(path,bytes)=>f.request('/rest/rpc/put_photo_file',{p_event_id:eventId,p_path:path,p_data:b64(bytes)});
+  assert.equal((await upload(thumb,webp)).status,200);
+  assert.equal((await upload(original,jpeg)).status,200);
+  const payload={p_photo_id:photoId,p_event_id:eventId,p_bytes:jpeg.length,p_width:1,p_height:1,p_sha256:'a'.repeat(64),p_phash:'0'.repeat(16),p_captured_at:'2026-12-26T12:00:00Z'};
+  for(let i=0;i<2;i++) {
+    const response=await f.request('/rest/rpc/commit_photo',payload);
+    assert.equal(response.status,200,JSON.stringify(await response.clone().json()));
+    assert.deepEqual(await response.json(),{id:photoId,event_id:eventId,sha256:payload.p_sha256,status:'pending'});
+  }
+  assert.equal(f.photos.size,1);
+  assert.equal(f.objects.size,2);
+  const response=await f.request('/rest/photos?select=sha256');
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),[{sha256:payload.p_sha256}]);
+  const before=f.queries.length;
+  for(const key of ['p_sha256);--','1invalid','p.sha256','p_sha256\"']) {
+    assert.equal((await f.request('/rest/rpc/commit_photo',{...payload,[key]:'bad'})).status,400);
+  }
+  assert.equal((await f.request('/rest/photos?select=sha256%3B')).status,400);
+  assert.equal(f.queries.length,before,'unsafe identifiers must never reach SQL');
 });

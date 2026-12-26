@@ -10,7 +10,9 @@ const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)))
 const b64u = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const json = (d, status = 200, h = {}) => Response.json(d, { status, headers: { 'Cache-Control': 'no-store', ...h } });
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
-const ID = /^[a-z_]+$/;
+// SQL identifiers may contain digits after the first character (e.g. p_sha256).
+// RPC/table names remain allowlisted and parameter values are bound, never interpolated.
+const ID = /^[a-z_][a-z0-9_]*$/;
 const TABLES = ['events', 'members', 'moments', 'photos', 'photo_files', 'audit_log', 'profiles'];
 const RPCS = ['register_account', 'create_event', 'join_event', 'put_photo_file', 'commit_photo', 'moderate_photo',
   'set_member_status', 'set_approval_rules', 'update_event_policy', 'sync_pending', 'delete_event'];
