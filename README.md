@@ -2,6 +2,16 @@
 
 Private event camera for Android and a web dashboard for hosts and guests. Create events, share invite codes, approve members and photos, browse galleries and delete events.
 
+## Try the prototype
+
+1. Open the [host dashboard](https://gatherlens.ather-ens--ev.workers.dev/) and create a disposable test event.
+2. Build or download an Android APK from the [Build APK workflow](https://github.com/tiwarijaswant79-design/GatherLens/actions/workflows/build-apk.yml). Use a build from the current source when testing recent fixes (GitHub may require sign-in to download workflow artifacts).
+3. Join the event with a guest account using its invite QR code, then take a staged test photo.
+4. In the dashboard, approve the guest and photo as needed, then check that the photo is visible in the gallery. Repeat with a second viewpoint to demonstrate the collaborative album.
+5. Check offline recovery by capturing a test photo without connectivity, reconnecting and retrying pending uploads.
+
+Use test accounts and non-sensitive photos. This pilot does not verify email ownership. A successful build or health check is not a substitute for completing the camera-to-gallery workflow.
+
 ## Current stack
 - Cloudflare Workers + same-origin React/Vite website
 - Neon PostgreSQL with row-level security and database bcrypt password hashing
