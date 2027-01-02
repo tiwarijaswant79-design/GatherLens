@@ -25,7 +25,17 @@ Use test accounts and non-sensitive photos. This pilot does not verify email own
 - [OPERATIONS.md](OPERATIONS.md): backup, queue, monitoring, integration tests and rollback.
 - [tests/](tests/): automated Worker and SQL checks.
 
-Run npm ci, npm ci --prefix web-admin, npm run check to verify source. Run npm run deploy to publish. Rebuild Android from source using the existing GitHub Actions workflow; don't reuse the original stale APK.
+### Verify the source locally
+
+From the repository root:
+
+```bash
+npm ci
+npm ci --prefix web-admin
+npm run check
+```
+
+The check runs Worker syntax validation, Node tests for Worker/storage/web-client behavior, the web build and a Wrangler dry-run. It does not deploy the Worker or test live image uploads. `npm run deploy` publishes the application and is a separate operation; follow [DEPLOY.md](DEPLOY.md) before deploying. Rebuild Android from source using the existing GitHub Actions workflow.
 
 Historical Amplify documentation resides in docs/legacy and does not describe the current deployment.
 
